@@ -43,7 +43,7 @@ class HeaderModelTest {
         assertEquals("global(~/.hole/settings.json)+project", model.settingsTooltip());
         assertTrue(model.globalUsed());
         assertTrue(model.projectUsed());
-        assertEquals("acme-cms (main)", model.project(), "the main repository shows only its folder name");
+        assertEquals("main", model.project(), "the main worktree shows only its checkout kind");
         assertEquals("/work/acme-cms", model.projectPath());
         assertFalse(model.debug());
     }
@@ -69,7 +69,7 @@ class HeaderModelTest {
 
     @Test
     void projectLabel() {
-        assertEquals("app (main)", HeaderModel.projectLabel("/home/user/app", HeaderModel.Checkout.MAIN));
+        assertEquals("main", HeaderModel.projectLabel("/home/user/app", HeaderModel.Checkout.MAIN));
         assertEquals("app-worktrees/fix (worktree)", HeaderModel.projectLabel("/home/user/app-worktrees/fix", HeaderModel.Checkout.WORKTREE));
         assertEquals("app", HeaderModel.projectLabel("/home/user/app", HeaderModel.Checkout.NONE), "not a git repository, or not known yet");
         assertEquals("app (worktree)", HeaderModel.projectLabel("/app", HeaderModel.Checkout.WORKTREE), "no parent folder name under the root");

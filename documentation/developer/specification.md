@@ -100,10 +100,10 @@ does not apply to sandbox tabs.
 
 The **header** shows, in this order:
 
-- the project folder name followed by its git checkout kind: `app (main)` for the main worktree, and for a linked
-  worktree also its parent folder, e.g. `app-worktrees/fix (worktree)`. The absolute path is in the tooltip. The kind
-  is decided once per tab by `git worktree list --porcelain` in the background; until then, and when the folder is
-  not in a git repository or git is missing or fails, only the folder name is shown,
+- the **Project**: `main` for the main worktree; for a linked worktree its parent and project folder with the
+  checkout kind, e.g. `app-worktrees/fix (worktree)`. The absolute path is in the tooltip. The kind is decided once
+  per tab by `git worktree list --porcelain` in the background; until then, and when the folder is not in a git
+  repository or git is missing or fails, the project folder name is shown,
 - instance ID,
 - a *Debug Shell* pill for debug runs,
 - the **Settings** field with two links, **Global** and **Project**: a link of a file used by this sandbox is shown

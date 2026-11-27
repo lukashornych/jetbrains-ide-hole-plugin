@@ -25,8 +25,8 @@ import java.time.Instant;
  * @param globalUsed      the sandbox uses a global settings file (a `global(<path>)` label)
  * @param projectUsed     the sandbox uses a project settings file (a `project` or `project(<path>)` label)
  * @param settingsTooltip settings labels as in `hole list`, e.g. `global(~/.hole/settings.json)+project`
- * @param project         project folder name with the git checkout kind, e.g. `app (main)`; a linked worktree with its
- *                        parent folder, e.g. `app-worktrees/fix (worktree)`
+ * @param project         `main` for the main worktree; a linked worktree as its parent and project folder with the
+ *                        checkout kind, e.g. `app-worktrees/fix (worktree)`; otherwise the project folder name
  * @param projectPath     absolute project path (tooltip)
  * @param stopping        "Stopping for N s" or "Restarting for N s", {@code null} when not stopping
  * @param forceStop       offer Force Stop
@@ -116,13 +116,17 @@ public record HeaderModel(
     }
 
     /**
-     * Returns the project folder name, for a linked worktree prefixed with its parent folder, which usually tells the
-     * repository apart, followed by the checkout kind (e.g. `app-worktrees/fix (worktree)`).
+     * Returns `main` for the main worktree; for a linked worktree the project folder prefixed with its parent folder,
+     * which usually tells the repository apart, followed by the checkout kind (e.g. `app-worktrees/fix (worktree)`);
+     * otherwise the project folder name.
      */
     @NotNull
     static String projectLabel(@NotNull String projectPath, @NotNull Checkout checkout) {
         if (projectPath.isEmpty()) {
             return "";
+        }
+        if (checkout == Checkout.MAIN) {
+            return "main";
         }
         final Path path = Path.of(projectPath);
         final String folder = SessionPresentation.projectFolder(path);
@@ -131,8 +135,7 @@ public record HeaderModel(
             ? parent.getFileName() + "/" + folder
             : folder;
         return switch (checkout) {
-            case NONE -> label;
-            case MAIN -> label + " (main)";
+            case NONE, MAIN -> label;
             case WORKTREE -> label + " (worktree)";
         };
     }
