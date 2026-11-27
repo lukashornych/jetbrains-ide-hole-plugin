@@ -7,10 +7,12 @@ import com.intellij.openapi.actionSystem.ActionUpdateThread;
 import com.intellij.openapi.actionSystem.AnActionEvent;
 import com.intellij.openapi.actionSystem.DefaultActionGroup;
 import com.intellij.openapi.project.DumbAwareAction;
+import com.intellij.openapi.ui.DialogWrapper;
 import com.intellij.openapi.ui.popup.JBPopup;
 import com.intellij.openapi.ui.popup.JBPopupFactory;
 import com.intellij.ui.JBColor;
 import com.intellij.ui.components.JBLabel;
+import com.intellij.util.ui.FormBuilder;
 import com.intellij.util.ui.JBFont;
 import com.intellij.util.ui.JBUI;
 import com.intellij.util.ui.UIUtil;
@@ -18,6 +20,7 @@ import com.intellij.util.ui.WrapLayout;
 import io.github.lukashornych.hole.idea.hole.HoleSettingsClient;
 import org.jetbrains.annotations.NotNull;
 
+import javax.swing.Action;
 import javax.swing.JButton;
 import javax.swing.JComponent;
 import javax.swing.JPanel;
@@ -37,12 +40,12 @@ import java.awt.event.MouseEvent;
 import java.util.function.Consumer;
 
 /**
- * The small header above a sandbox terminal: project, instance ID, Debug Shell pill, network mode and Docker; the
- * stopping (or restarting) timer with Force Stop; or "Exited with code N" with Close. Fields Hole reports are skeleton
- * placeholders until the first metadata arrives. While the sandbox runs, the Network and Docker pills toggle
- * unrestricted network and Docker-in-Docker through a restart. The toolbar at the right end offers Restart while the
- * sandbox runs or has exited, Network… and Libraries… while it runs, and a Settings popup with the Global / Project
- * settings files once the metadata is known.
+ * The small header above a sandbox terminal: project, Debug Shell pill, network mode and Docker; the stopping (or
+ * restarting) timer with Force Stop; or "Exited with code N" with Close. Fields Hole reports are skeleton placeholders
+ * until the first metadata arrives. While the sandbox runs, the Network and Docker pills toggle unrestricted network
+ * and Docker-in-Docker through a restart. The toolbar at the right end offers Sandbox Information (a dialog with the
+ * instance ID), Restart while the sandbox runs or has exited, Network… and Libraries… while it runs, and a Settings
+ * popup with the Global / Project settings files once the metadata is known.
  */
 final class SandboxHeaderPanel extends JPanel {
 
@@ -52,7 +55,6 @@ final class SandboxHeaderPanel extends JPanel {
     private static final Color OK = new JBColor(0x208A3C, 0x5FB865);
     private static final Color WARN = new JBColor(0xB36B00, 0xE5B550);
 
-    private final JBLabel instance = value();
     private final Pill debugPill = new Pill("DEBUG SHELL", WARN);
     private final JComponent networkField;
     private final Pill networkPill = new Pill("RESTRICTED", WARN);
@@ -99,7 +101,6 @@ final class SandboxHeaderPanel extends JPanel {
         this.projectField = field("Project", this.project, this.projectSkeleton);
         this.networkField = field("Network", this.networkPill, this.networkSkeleton);
         fields.add(this.projectField);
-        fields.add(field("Instance", this.instance));
         fields.add(this.debugPill);
         fields.add(this.networkField);
         fields.add(this.dockerField);
@@ -140,7 +141,7 @@ final class SandboxHeaderPanel extends JPanel {
 
         this.toolbar = ActionManager.getInstance()
             .createActionToolbar("HoleSandboxHeader", new DefaultActionGroup(
-                new RestartAction(onRestart), new NetworkAction(onNetwork), new LibrariesAction(onLibraries),
+                new InfoAction(), new RestartAction(onRestart), new NetworkAction(onNetwork), new LibrariesAction(onLibraries),
                 new SettingsAction(onSettings)
             ), true);
         this.toolbar.setTargetComponent(this);
@@ -155,7 +156,6 @@ final class SandboxHeaderPanel extends JPanel {
      */
     void render(@NotNull HeaderModel model) {
         this.model = model;
-        this.instance.setText(model.instanceId());
         this.debugPill.setVisible(model.debug());
 
         final boolean fields = model.pending() || model.metadata();
@@ -288,6 +288,35 @@ final class SandboxHeaderPanel extends JPanel {
     }
 
     /**
+     * Sandbox information in the header toolbar: a dialog with the instance ID.
+     */
+    private final class InfoAction extends DumbAwareAction {
+
+        private InfoAction() {
+            // ShowInfos is the monochrome outlined "i" in the new UI; General.Information is the blue status icon
+            super("Sandbox Information", "Show the instance ID of this sandbox", AllIcons.General.ShowInfos);
+        }
+
+        @Override
+        public void update(@NotNull AnActionEvent event) {
+            event.getPresentation().setEnabled(SandboxHeaderPanel.this.model != null);
+        }
+
+        @Override
+        public @NotNull ActionUpdateThread getActionUpdateThread() {
+            return ActionUpdateThread.BGT;
+        }
+
+        @Override
+        public void actionPerformed(@NotNull AnActionEvent event) {
+            final HeaderModel current = SandboxHeaderPanel.this.model;
+            if (current != null) {
+                new InfoDialog(SandboxHeaderPanel.this, current.instanceId()).show();
+            }
+        }
+    }
+
+    /**
      * Settings in the header toolbar: a popup with the Global and Project settings files; enabled once the metadata is
      * known.
      */
@@ -365,6 +394,32 @@ final class SandboxHeaderPanel extends JPanel {
         }
     }
 
+    /**
+     * Information about the sandbox; for now its instance ID (copyable).
+     */
+    private static final class InfoDialog extends DialogWrapper {
+        private final String instanceId;
+
+        private InfoDialog(@NotNull Component parent, @NotNull String instanceId) {
+            super(parent, false);
+            this.instanceId = instanceId;
+            setTitle("Sandbox Information");
+            init();
+        }
+
+        @Override
+        protected @NotNull JComponent createCenterPanel() {
+            return FormBuilder.createFormBuilder()
+                .addLabeledComponent("Instance ID:", value(this.instanceId))
+                .getPanel();
+        }
+
+        @Override
+        protected Action @NotNull [] createActions() {
+            return new Action[]{getOKAction()};
+        }
+    }
+
     @NotNull
     private static JComponent field(@NotNull String key, @NotNull JComponent... values) {
         final JPanel panel = new JPanel(new FlowLayout(FlowLayout.LEFT, JBUI.scale(6), 0));
@@ -380,7 +435,12 @@ final class SandboxHeaderPanel extends JPanel {
 
     @NotNull
     private static JBLabel value() {
-        final JBLabel label = new JBLabel();
+        return value("");
+    }
+
+    @NotNull
+    private static JBLabel value(@NotNull String text) {
+        final JBLabel label = new JBLabel(text);
         label.setFont(JBFont.create(new java.awt.Font(java.awt.Font.MONOSPACED, java.awt.Font.PLAIN, JBFont.label().getSize() - 1)));
         label.setCopyable(true);
         return label;

@@ -110,7 +110,6 @@ The **header** shows, in this order:
   linked worktree still shows `main` for the main one). The checkout is decided once per tab by
   `git worktree list --porcelain` in the background; until then, and when the folder is not in a git repository or
   git is missing or fails, the project folder name is shown,
-- instance ID,
 - a *Debug Shell* pill for debug runs,
 - the **Network** mode: a yellow `RESTRICTED` pill by default, a red `UNRESTRICTED` pill when the sandbox was started
   with `-u` (`flags.unrestricted` of `hole list`); while the sandbox runs, clicking the pill restarts it with
@@ -118,7 +117,8 @@ The **header** shows, in this order:
   only in the *Network…* window,
 - whether the Docker-in-Docker sidecar is enabled; while the sandbox runs, clicking the pill restarts it with
   Docker-in-Docker toggled (see *Restart* below; the favourite it was started from is not changed),
-- a small toolbar at the right end with **Restart** (enabled while the sandbox runs or has exited), **Network…** and
+- a small toolbar at the right end with **Sandbox Information** (an outlined *i*, opening a dialog with the instance
+  ID, copyable), **Restart** (enabled while the sandbox runs or has exited), **Network…** and
   **Libraries…** (both enabled only while the sandbox runs), and last a **Settings Files** gear (enabled once Hole
   has reported the instance).
 
@@ -131,9 +131,10 @@ not exist, the plugin asks *The project settings file … does not exist. Create
 `hole settings create …` (a file created meanwhile is simply opened). Other failures (e.g. a relative
 `HOLE_SETTINGS_FILE`) end in a balloon with Hole's message. A worktree sandbox opens its worktree's file.
 
-The instance ID is known from the start (the plugin chooses it). The other fields (the project first) are rendered
-lazily, with skeleton placeholders until Hole reports the instance. While the sandbox is stopping, the header shows
-*Stopping for N s* (*Restarting for N s* during a restart), and after 30 seconds it offers a **Force Stop** button.
+The instance ID (in the information dialog) is known from the start (the plugin chooses it). The header fields (the
+project first) are rendered lazily, with skeleton placeholders until Hole reports the instance. While the sandbox is
+stopping, the header shows *Stopping for N s* (*Restarting for N s* during a restart), and after 30 seconds it offers a
+**Force Stop** button.
 After Hole has failed, the header shows *Exited with code N* with a **Close** button, and the toolbar's **Restart**
 starts it again; the Network and Docker pills stay plain labels then.
 

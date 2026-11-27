@@ -30,7 +30,7 @@ network policy. This plugin gives Hole a home in the IDE:
   working on,
 - a **New Sandbox** dialog with every `hole start` option and a live command preview,
 - **favourites** — saved sandbox configurations for this project or all projects, one click to start,
-- a **sandbox header** with the project, the instance, the network mode (restricted or
+- a **sandbox header** with the project, sandbox information (the instance), the network mode (restricted or
   unrestricted) and Docker-in-Docker — click either pill to restart the sandbox with it toggled — plus *Restart* (also
   of a sandbox whose start failed), *Network…*, *Libraries…* and a gear with the settings files,
 - a **Network** window to allow blocked domains while the sandbox runs (`hole modify` with a GUI), optionally saving
