@@ -7,8 +7,9 @@ import com.intellij.openapi.actionSystem.ActionUpdateThread;
 import com.intellij.openapi.actionSystem.AnActionEvent;
 import com.intellij.openapi.actionSystem.DefaultActionGroup;
 import com.intellij.openapi.project.DumbAwareAction;
+import com.intellij.openapi.ui.popup.JBPopup;
+import com.intellij.openapi.ui.popup.JBPopupFactory;
 import com.intellij.ui.JBColor;
-import com.intellij.ui.components.ActionLink;
 import com.intellij.ui.components.JBLabel;
 import com.intellij.util.ui.JBFont;
 import com.intellij.util.ui.JBUI;
@@ -22,6 +23,7 @@ import javax.swing.JComponent;
 import javax.swing.JPanel;
 import java.awt.BorderLayout;
 import java.awt.Color;
+import java.awt.Component;
 import java.awt.Cursor;
 import java.awt.Dimension;
 import java.awt.FlowLayout;
@@ -35,12 +37,12 @@ import java.awt.event.MouseEvent;
 import java.util.function.Consumer;
 
 /**
- * The small header above a sandbox terminal: project, instance ID, Debug Shell pill, the Global / Project settings
- * links (dimmed when the sandbox does not use that file), network mode and Docker; the stopping (or restarting) timer
- * with Force Stop; or "Exited with code N" with Close. Fields Hole reports are skeleton placeholders until the first
- * metadata arrives. While the sandbox runs, the Network and Docker pills toggle unrestricted network and
- * Docker-in-Docker through a restart. The toolbar at the right end offers Restart while the sandbox runs or has
- * exited, and Network… and Libraries… while it runs.
+ * The small header above a sandbox terminal: project, instance ID, Debug Shell pill, network mode and Docker; the
+ * stopping (or restarting) timer with Force Stop; or "Exited with code N" with Close. Fields Hole reports are skeleton
+ * placeholders until the first metadata arrives. While the sandbox runs, the Network and Docker pills toggle
+ * unrestricted network and Docker-in-Docker through a restart. The toolbar at the right end offers Restart while the
+ * sandbox runs or has exited, Network… and Libraries… while it runs, and a Settings popup with the Global / Project
+ * settings files once the metadata is known.
  */
 final class SandboxHeaderPanel extends JPanel {
 
@@ -58,10 +60,6 @@ final class SandboxHeaderPanel extends JPanel {
     private final JComponent dockerField;
     private final Pill dockerPill = new Pill("NO", MUTED);
     private final Skeleton dockerSkeleton = new Skeleton(26);
-    private final JComponent settingsField;
-    private final ActionLink globalSettings;
-    private final ActionLink projectSettings;
-    private final Skeleton settingsSkeleton = new Skeleton(150);
     private final JComponent projectField;
     private final JBLabel project = value();
     private final Skeleton projectSkeleton = new Skeleton(90);
@@ -79,7 +77,7 @@ final class SandboxHeaderPanel extends JPanel {
      * @param onToggleNetwork called when the Network pill of a running sandbox is clicked
      * @param onToggleDocker  called when the Docker pill of a running sandbox is clicked
      * @param onRestart       called when Restart is pressed (only enabled while the sandbox runs or has exited)
-     * @param onSettings      called with the scope when the Global or Project settings link is clicked
+     * @param onSettings      called with the scope when Global or Project is chosen in the Settings popup
      * @param onNetwork       called when Network is pressed (only enabled while the sandbox runs)
      * @param onLibraries     called when Libraries is pressed (only enabled while the sandbox runs)
      */
@@ -98,19 +96,11 @@ final class SandboxHeaderPanel extends JPanel {
         final JPanel fields = new JPanel(new WrapLayout(FlowLayout.LEFT, JBUI.scale(16), JBUI.scale(4)));
         fields.setOpaque(false);
         this.dockerField = field("Docker", this.dockerPill, this.dockerSkeleton);
-        this.globalSettings = new ActionLink("Global", event -> {
-            onSettings.accept(HoleSettingsClient.Scope.GLOBAL);
-        });
-        this.projectSettings = new ActionLink("Project", event -> {
-            onSettings.accept(HoleSettingsClient.Scope.PROJECT);
-        });
-        this.settingsField = field("Settings", this.globalSettings, this.projectSettings, this.settingsSkeleton);
         this.projectField = field("Project", this.project, this.projectSkeleton);
         this.networkField = field("Network", this.networkPill, this.networkSkeleton);
         fields.add(this.projectField);
         fields.add(field("Instance", this.instance));
         fields.add(this.debugPill);
-        fields.add(this.settingsField);
         fields.add(this.networkField);
         fields.add(this.dockerField);
         this.networkPill.addMouseListener(new MouseAdapter() {
@@ -150,7 +140,8 @@ final class SandboxHeaderPanel extends JPanel {
 
         this.toolbar = ActionManager.getInstance()
             .createActionToolbar("HoleSandboxHeader", new DefaultActionGroup(
-                new RestartAction(onRestart), new NetworkAction(onNetwork), new LibrariesAction(onLibraries)
+                new RestartAction(onRestart), new NetworkAction(onNetwork), new LibrariesAction(onLibraries),
+                new SettingsAction(onSettings)
             ), true);
         this.toolbar.setTargetComponent(this);
         this.toolbar.getComponent().setOpaque(false);
@@ -170,17 +161,13 @@ final class SandboxHeaderPanel extends JPanel {
         final boolean fields = model.pending() || model.metadata();
         this.dockerField.setVisible(fields);
         this.networkField.setVisible(fields);
-        this.settingsField.setVisible(fields);
         this.projectField.setVisible(fields);
 
         this.dockerSkeleton.setVisible(model.pending());
         this.networkSkeleton.setVisible(model.pending());
-        this.settingsSkeleton.setVisible(model.pending());
         this.projectSkeleton.setVisible(model.pending());
         this.dockerPill.setVisible(model.metadata());
         this.networkPill.setVisible(model.metadata());
-        this.globalSettings.setVisible(model.metadata());
-        this.projectSettings.setVisible(model.metadata());
         this.project.setVisible(model.metadata());
         this.dockerPill.setPill(model.docker() ? "ON" : "NO", model.docker() ? OK : MUTED);
         this.dockerPill.setCursor(model.dockerToggle() ? Cursor.getPredefinedCursor(Cursor.HAND_CURSOR) : null);
@@ -192,9 +179,6 @@ final class SandboxHeaderPanel extends JPanel {
         this.networkPill.setToolTipText(model.networkToggle()
             ? "Click to restart the sandbox with unrestricted network " + (model.unrestricted() ? "off" : "on")
             : null);
-        showSettingsLink(this.globalSettings, model.globalUsed(), "global");
-        showSettingsLink(this.projectSettings, model.projectUsed(), "project");
-        this.settingsField.setToolTipText(model.settingsTooltip().isEmpty() ? null : "Settings used: " + model.settingsTooltip());
         this.project.setText(model.project());
         this.project.setToolTipText(model.projectPath().isEmpty() ? null : model.projectPath());
 
@@ -303,12 +287,82 @@ final class SandboxHeaderPanel extends JPanel {
         }
     }
 
-    private void showSettingsLink(@NotNull ActionLink link, boolean used, @NotNull String scope) {
-        // a file the sandbox does not use (missing, or created after the start) is dimmed but still opens / creates it
-        link.setForeground(used ? JBUI.CurrentTheme.Link.Foreground.ENABLED : MUTED);
-        link.setToolTipText(used
-            ? "Opens the " + scope + " settings file used by this sandbox"
-            : "Not used by this sandbox; restart to apply after creating it");
+    /**
+     * Settings in the header toolbar: a popup with the Global and Project settings files; enabled once the metadata is
+     * known.
+     */
+    private final class SettingsAction extends DumbAwareAction {
+        private final Consumer<HoleSettingsClient.Scope> onSettings;
+
+        private SettingsAction(@NotNull Consumer<HoleSettingsClient.Scope> onSettings) {
+            super("Settings Files", "Open the global or project settings file of this sandbox", AllIcons.General.Settings);
+            this.onSettings = onSettings;
+        }
+
+        @Override
+        public void update(@NotNull AnActionEvent event) {
+            final HeaderModel current = SandboxHeaderPanel.this.model;
+            event.getPresentation().setEnabled(current != null && current.metadata());
+        }
+
+        @Override
+        public @NotNull ActionUpdateThread getActionUpdateThread() {
+            return ActionUpdateThread.BGT;
+        }
+
+        @Override
+        public void actionPerformed(@NotNull AnActionEvent event) {
+            final HeaderModel current = SandboxHeaderPanel.this.model;
+            if (current == null) {
+                return;
+            }
+            final JBPopup popup = JBPopupFactory.getInstance().createActionGroupPopup(
+                "Settings used: " + current.settingsTooltip(),
+                new DefaultActionGroup(
+                    new SettingsFileAction("Global", current.globalUsed(), HoleSettingsClient.Scope.GLOBAL, this.onSettings),
+                    new SettingsFileAction("Project", current.projectUsed(), HoleSettingsClient.Scope.PROJECT, this.onSettings)
+                ),
+                event.getDataContext(),
+                JBPopupFactory.ActionSelectionAid.SPEEDSEARCH,
+                false
+            );
+            final Component source = event.getInputEvent() == null ? null : event.getInputEvent().getComponent();
+            if (source != null) {
+                popup.showUnderneathOf(source);
+            } else {
+                popup.showInBestPositionFor(event.getDataContext());
+            }
+        }
+    }
+
+    /**
+     * One settings file in the Settings popup; a file the sandbox does not use (missing, or created after the start)
+     * is marked but still opens / creates it.
+     */
+    private static final class SettingsFileAction extends DumbAwareAction {
+        private final HoleSettingsClient.Scope scope;
+        private final Consumer<HoleSettingsClient.Scope> onSettings;
+
+        private SettingsFileAction(
+            @NotNull String name,
+            boolean used,
+            @NotNull HoleSettingsClient.Scope scope,
+            @NotNull Consumer<HoleSettingsClient.Scope> onSettings
+        ) {
+            super(used ? name : name + " (not used; restart to apply after creating it)");
+            this.scope = scope;
+            this.onSettings = onSettings;
+        }
+
+        @Override
+        public @NotNull ActionUpdateThread getActionUpdateThread() {
+            return ActionUpdateThread.BGT;
+        }
+
+        @Override
+        public void actionPerformed(@NotNull AnActionEvent event) {
+            this.onSettings.accept(this.scope);
+        }
     }
 
     @NotNull

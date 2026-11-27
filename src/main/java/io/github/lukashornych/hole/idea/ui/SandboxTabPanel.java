@@ -210,7 +210,7 @@ final class SandboxTabPanel extends HoleToolWindowView.Tab {
     }
 
     /**
-     * Global / Project link in the header: opens the file in an editor, offering to create a missing one. The project
+     * Global / Project in the header's Settings popup: opens the file in an editor, offering to create a missing one. The project
      * file is the one of the sandbox's own project directory (a worktree sandbox opens its worktree's file).
      */
     private void openSettings(@NotNull HoleSettingsClient.Scope scope) {

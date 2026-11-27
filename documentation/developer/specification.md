@@ -112,15 +112,6 @@ The **header** shows, in this order:
   git is missing or fails, the project folder name is shown,
 - instance ID,
 - a *Debug Shell* pill for debug runs,
-- the **Settings** field with two links, **Global** and **Project**: a link of a file used by this sandbox is shown
-  normally, a file not used (missing, or created after the start) is dimmed with the tooltip *Not used by this
-  sandbox; restart to apply after creating it*. The field's tooltip has the `hole list` labels
-  (e.g. `global(~/.hole/settings.json)+project`, overrides as `project(<path>)`). A click runs
-  `hole settings get global` / `hole settings get project <sandbox project path>` in the background and opens the file
-  in an IDE editor; when Hole reports that it does not exist, the plugin asks *The project settings file … does not
-  exist. Create it from Hole's template?* and runs `hole settings create …` (a file created meanwhile is simply
-  opened). Other failures (e.g. a relative `HOLE_SETTINGS_FILE`) end in a balloon with Hole's message. A worktree
-  sandbox opens its worktree's file,
 - the **Network** mode: a yellow `RESTRICTED` pill by default, a red `UNRESTRICTED` pill when the sandbox was started
   with `-u` (`flags.unrestricted` of `hole list`); while the sandbox runs, clicking the pill restarts it with
   unrestricted network toggled (see *Restart* below; the favourite is not changed). The allow list itself is shown
@@ -128,7 +119,17 @@ The **header** shows, in this order:
 - whether the Docker-in-Docker sidecar is enabled; while the sandbox runs, clicking the pill restarts it with
   Docker-in-Docker toggled (see *Restart* below; the favourite it was started from is not changed),
 - a small toolbar at the right end with **Restart** (enabled while the sandbox runs or has exited), **Network…** and
-  **Libraries…** (both enabled only while the sandbox runs).
+  **Libraries…** (both enabled only while the sandbox runs), and last a **Settings Files** gear (enabled once Hole
+  has reported the instance).
+
+A click on the **Settings Files** gear opens a small popup titled with the `hole list` labels (e.g. *Settings used:
+global(~/.hole/settings.json)+project*, overrides as `project(<path>)`, `none` without settings files) with two items,
+**Global** and **Project**; a file not used by this sandbox (missing, or created after the start) reads *Global (not
+used; restart to apply after creating it)*. Choosing an item runs `hole settings get global` / `hole settings get
+project <sandbox project path>` in the background and opens the file in an IDE editor; when Hole reports that it does
+not exist, the plugin asks *The project settings file … does not exist. Create it from Hole's template?* and runs
+`hole settings create …` (a file created meanwhile is simply opened). Other failures (e.g. a relative
+`HOLE_SETTINGS_FILE`) end in a balloon with Hole's message. A worktree sandbox opens its worktree's file.
 
 The instance ID is known from the start (the plugin chooses it). The other fields (the project first) are rendered
 lazily, with skeleton placeholders until Hole reports the instance. While the sandbox is stopping, the header shows
