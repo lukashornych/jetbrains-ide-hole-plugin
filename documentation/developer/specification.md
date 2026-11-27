@@ -372,7 +372,11 @@ Form fields:
   project settings (`--trust-project`), log network access on exit (`-n`), rebuild images (`-r`), update agents before
   start (`--update-agents`), and **Image paste** (on by default; not a Hole flag, see [Image paste](#image-paste)).
 - **Libraries** – repeatable rows of host path and `:rw` flag (`--library PATH[:rw]`).
-- **Agent arguments** – free text passed after `--`.
+- **Agent arguments** – free text passed after `--`. For a builtin agent the plugin puts its own arguments before
+  them (the user's may start with a subcommand such as `exec`), unless the user already passes the same one: `codex`
+  gets `--no-alt-screen` (in its default full-screen mode Codex captures the mouse and opens a clicked file link in
+  its own side pane instead of the IDE editor). They show in the command preview, not in the field, and a debug
+  start leaves them out like the user's.
 - **Command preview** – read-only, shows both the *Start* and the *Debug* command exactly as they will be executed,
   updated live.
 
