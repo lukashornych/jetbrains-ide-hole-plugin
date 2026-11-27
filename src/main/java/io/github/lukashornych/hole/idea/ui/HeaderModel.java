@@ -1,5 +1,7 @@
 package io.github.lukashornych.hole.idea.ui;
 
+import io.github.lukashornych.hole.idea.git.Worktree;
+import io.github.lukashornych.hole.idea.git.WorktreeLister;
 import io.github.lukashornych.hole.idea.model.InstanceInfo;
 import io.github.lukashornych.hole.idea.session.SandboxSession;
 import io.github.lukashornych.hole.idea.session.SessionPresentation;
@@ -10,6 +12,7 @@ import org.jetbrains.annotations.Nullable;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.List;
 
 /**
  * What the sandbox header shows, derived from a session snapshot without Swing so it can be tested.
@@ -25,8 +28,9 @@ import java.time.Instant;
  * @param globalUsed      the sandbox uses a global settings file (a `global(<path>)` label)
  * @param projectUsed     the sandbox uses a project settings file (a `project` or `project(<path>)` label)
  * @param settingsTooltip settings labels as in `hole list`, e.g. `global(~/.hole/settings.json)+project`
- * @param project         `main` for the main worktree; a linked worktree as its parent and project folder with the
- *                        checkout kind, e.g. `app-worktrees/fix (worktree)`; otherwise the project folder name
+ * @param project         `main` for the main worktree of the IDE project's repository; any other checkout as its
+ *                        parent and project folder with the checkout kind, e.g. `app-worktrees/fix (worktree)`,
+ *                        `tools/lib (external)`; outside git the project folder name
  * @param projectPath     absolute project path (tooltip)
  * @param stopping        "Stopping for N s" or "Restarting for N s", {@code null} when not stopping
  * @param forceStop       offer Force Stop
@@ -116,9 +120,9 @@ public record HeaderModel(
     }
 
     /**
-     * Returns `main` for the main worktree; for a linked worktree the project folder prefixed with its parent folder,
-     * which usually tells the repository apart, followed by the checkout kind (e.g. `app-worktrees/fix (worktree)`);
-     * otherwise the project folder name.
+     * Returns `main` for the main worktree of the IDE project's repository; for any other checkout the project folder
+     * prefixed with its parent folder, which usually tells the repository apart, followed by the checkout kind (e.g.
+     * `app-worktrees/fix (worktree)`); outside git the project folder name.
      */
     @NotNull
     static String projectLabel(@NotNull String projectPath, @NotNull Checkout checkout) {
@@ -131,12 +135,14 @@ public record HeaderModel(
         final Path path = Path.of(projectPath);
         final String folder = SessionPresentation.projectFolder(path);
         final Path parent = path.getParent();
-        final String label = checkout == Checkout.WORKTREE && parent != null && parent.getFileName() != null
+        final String label = checkout != Checkout.NONE && parent != null && parent.getFileName() != null
             ? parent.getFileName() + "/" + folder
             : folder;
         return switch (checkout) {
             case NONE, MAIN -> label;
             case WORKTREE -> label + " (worktree)";
+            case EXTERNAL -> label + " (external)";
+            case EXTERNAL_WORKTREE -> label + " (external worktree)";
         };
     }
 
@@ -146,10 +152,29 @@ public record HeaderModel(
     public enum Checkout {
         /** Not a git repository, git failed, or not known yet. */
         NONE,
-        /** The main worktree of a repository. */
+        /** The main worktree of the IDE project's repository. */
         MAIN,
-        /** A linked worktree. */
-        WORKTREE
+        /** A linked worktree of the IDE project's repository. */
+        WORKTREE,
+        /** The main worktree of another repository. */
+        EXTERNAL,
+        /** A linked worktree of another repository. */
+        EXTERNAL_WORKTREE;
+
+        /**
+         * Decides the checkout of {@code directory} from the worktrees of its repository. The repository is the IDE
+         * project's when the IDE project root lies in one of its worktrees (the IDE may itself be opened in a linked
+         * one). Both paths must be real paths, as git prints them.
+         */
+        @NotNull
+        public static Checkout of(@NotNull List<Worktree> worktrees, @NotNull Path directory, @NotNull Path ideProjectRoot) {
+            final boolean linked = WorktreeLister.isLinked(worktrees, directory);
+            final boolean own = worktrees.stream().anyMatch(worktree -> ideProjectRoot.startsWith(Path.of(worktree.path())));
+            if (own) {
+                return linked ? WORKTREE : MAIN;
+            }
+            return linked ? EXTERNAL_WORKTREE : EXTERNAL;
+        }
     }
 
     @NotNull

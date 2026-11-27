@@ -100,10 +100,16 @@ does not apply to sandbox tabs.
 
 The **header** shows, in this order:
 
-- the **Project**: `main` for the main worktree; for a linked worktree its parent and project folder with the
-  checkout kind, e.g. `app-worktrees/fix (worktree)`. The absolute path is in the tooltip. The kind is decided once
-  per tab by `git worktree list --porcelain` in the background; until then, and when the folder is not in a git
-  repository or git is missing or fails, the project folder name is shown,
+- the **Project**, by the git checkout the sandbox's project directory lies in (the absolute path is in the tooltip):
+  - `main` — the main worktree of the IDE project's repository,
+  - `app-worktrees/fix (worktree)` — a linked worktree of the IDE project's repository (parent and project folder),
+  - `tools/lib (external)` — the main worktree of another repository,
+  - `tools-worktrees/fix (external worktree)` — a linked worktree of another repository.
+
+  The repository is the IDE project's when the IDE project root lies in one of its worktrees (so an IDE opened in a
+  linked worktree still shows `main` for the main one). The checkout is decided once per tab by
+  `git worktree list --porcelain` in the background; until then, and when the folder is not in a git repository or
+  git is missing or fails, the project folder name is shown,
 - instance ID,
 - a *Debug Shell* pill for debug runs,
 - the **Settings** field with two links, **Global** and **Project**: a link of a file used by this sandbox is shown

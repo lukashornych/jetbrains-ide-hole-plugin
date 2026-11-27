@@ -170,21 +170,26 @@ final class SandboxTabPanel extends HoleToolWindowView.Tab {
     }
 
     /**
-     * Finds out whether the project directory lies in the main or a linked git worktree, which the header shows next
-     * to the project folder. Decided by git, not by comparing with the IDE project root: the IDE may itself be opened in a worktree.
-     * The directory does not change on a restart, so once per tab.
+     * Finds out whether the project directory lies in the main or a linked git worktree, and whether of the IDE
+     * project's repository or another one, which the header shows as the project. Main versus linked is decided by
+     * git, not by comparing with the IDE project root (the IDE may itself be opened in a worktree); the repository is
+     * the IDE project's when the IDE project root lies in one of its worktrees. The directory does not change on a
+     * restart, so once per tab.
      */
     private void detectWorktree() {
         final Path directory = this.session.launch().projectDirectory();
+        final Path ideProjectRoot = this.manager.projectRoot();
         // not Disposer.isDisposed(parent), which is deprecated
         final AtomicBoolean disposed = new AtomicBoolean();
         Disposer.register(this.parent, () -> disposed.set(true));
         ApplicationManager.getApplication().executeOnPooledThread(() -> {
             HeaderModel.Checkout found;
             try {
-                found = new WorktreeLister(new CliRunner(CliRunner.SHELL_ENVIRONMENT)).isLinked(directory)
-                    ? HeaderModel.Checkout.WORKTREE
-                    : HeaderModel.Checkout.MAIN;
+                found = HeaderModel.Checkout.of(
+                    new WorktreeLister(new CliRunner(CliRunner.SHELL_ENVIRONMENT)).list(directory),
+                    WorktreeLister.realPath(directory),
+                    WorktreeLister.realPath(ideProjectRoot)
+                );
             } catch (CliException e) {
                 // not a git repository, or git missing: no checkout kind shown
                 LOG.debug("No worktrees for " + directory + ": " + e.getMessage());

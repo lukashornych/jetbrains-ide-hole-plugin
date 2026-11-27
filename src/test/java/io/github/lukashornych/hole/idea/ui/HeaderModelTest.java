@@ -1,11 +1,14 @@
 package io.github.lukashornych.hole.idea.ui;
 
+import io.github.lukashornych.hole.idea.git.Worktree;
+import io.github.lukashornych.hole.idea.git.WorktreeLister;
 import io.github.lukashornych.hole.idea.hole.HoleListParser;
 import io.github.lukashornych.hole.idea.model.InstanceInfo;
 import io.github.lukashornych.hole.idea.session.SandboxSession;
 import io.github.lukashornych.hole.idea.session.SessionState;
 import org.junit.jupiter.api.Test;
 
+import java.nio.file.Path;
 import java.time.Instant;
 import java.util.List;
 
@@ -68,10 +71,41 @@ class HeaderModelTest {
     }
 
     @Test
+    void checkoutIsExternalWhenTheRepositoryIsNotTheIdeProjects() {
+        final List<Worktree> app = WorktreeLister.parse("""
+            worktree /work/app
+            HEAD abc
+            branch refs/heads/main
+
+            worktree /work/app-worktrees/fix
+            HEAD def
+            branch refs/heads/fix
+            """);
+        final Path ideRoot = Path.of("/work/app");
+        assertEquals(HeaderModel.Checkout.MAIN, HeaderModel.Checkout.of(app, Path.of("/work/app"), ideRoot));
+        assertEquals(HeaderModel.Checkout.MAIN, HeaderModel.Checkout.of(app, Path.of("/work/app/module"), ideRoot));
+        assertEquals(HeaderModel.Checkout.WORKTREE, HeaderModel.Checkout.of(app, Path.of("/work/app-worktrees/fix"), ideRoot));
+        assertEquals(HeaderModel.Checkout.MAIN, HeaderModel.Checkout.of(app, Path.of("/work/app"), Path.of("/work/app-worktrees/fix")),
+            "the IDE opened in a linked worktree of the same repository");
+        assertEquals(HeaderModel.Checkout.MAIN, HeaderModel.Checkout.of(app, Path.of("/work/app"), Path.of("/work/app/sub")),
+            "the IDE project is a sub-directory of the repository");
+
+        final Path otherIdeRoot = Path.of("/work/other");
+        assertEquals(HeaderModel.Checkout.EXTERNAL, HeaderModel.Checkout.of(app, Path.of("/work/app"), otherIdeRoot),
+            "the main worktree of a repository other than the IDE project's is not `main`");
+        assertEquals(HeaderModel.Checkout.EXTERNAL_WORKTREE, HeaderModel.Checkout.of(app, Path.of("/work/app-worktrees/fix"), otherIdeRoot));
+        assertEquals(HeaderModel.Checkout.EXTERNAL, HeaderModel.Checkout.of(app, Path.of("/work/app"), Path.of("/work")),
+            "an IDE project containing the repository is not that repository");
+    }
+
+    @Test
     void projectLabel() {
         assertEquals("main", HeaderModel.projectLabel("/home/user/app", HeaderModel.Checkout.MAIN));
         assertEquals("app-worktrees/fix (worktree)", HeaderModel.projectLabel("/home/user/app-worktrees/fix", HeaderModel.Checkout.WORKTREE));
         assertEquals("app", HeaderModel.projectLabel("/home/user/app", HeaderModel.Checkout.NONE), "not a git repository, or not known yet");
+        assertEquals("user/app (external)", HeaderModel.projectLabel("/home/user/app", HeaderModel.Checkout.EXTERNAL));
+        assertEquals("other-worktrees/fix (external worktree)",
+            HeaderModel.projectLabel("/home/user/other-worktrees/fix", HeaderModel.Checkout.EXTERNAL_WORKTREE));
         assertEquals("app (worktree)", HeaderModel.projectLabel("/app", HeaderModel.Checkout.WORKTREE), "no parent folder name under the root");
         assertEquals("/ (worktree)", HeaderModel.projectLabel("/", HeaderModel.Checkout.WORKTREE));
         assertEquals("", HeaderModel.projectLabel("", HeaderModel.Checkout.WORKTREE));
