@@ -180,6 +180,58 @@ class HeaderModelTest {
     }
 
     @Test
+    void stagedDockerShowsTheTargetWithMarker() {
+        // INFO runs with Docker-in-Docker on
+        final StagedChanges staged = StagedChanges.none().toggleDocker(true);
+        final HeaderModel model = HeaderModel.of(snapshot(SessionState.RUNNING, INFO, null, null), false, HeaderModel.Checkout.NONE, NOW, staged);
+        assertFalse(model.docker(), "the pill shows the staged target");
+        assertTrue(model.dockerStaged());
+        assertFalse(model.unrestrictedStaged());
+        assertTrue(model.dockerToggle(), "a second click undoes it");
+        final HeaderModel network = HeaderModel.of(snapshot(SessionState.RUNNING, INFO, null, null), false, HeaderModel.Checkout.NONE, NOW,
+            StagedChanges.none().toggleUnrestricted(false));
+        assertTrue(network.unrestricted());
+        assertTrue(network.unrestrictedStaged());
+        assertTrue(network.docker());
+        assertFalse(network.dockerStaged());
+    }
+
+    @Test
+    void pillTooltips() {
+        assertEquals("Click to turn Docker-in-Docker on (applies on restart)", HeaderModel.pillTooltip("Docker-in-Docker", false, false, true));
+        assertEquals("Not applied: the sandbox runs with Docker-in-Docker off. Apply restarts it with Docker-in-Docker on. "
+            + "Click again to undo.", HeaderModel.pillTooltip("Docker-in-Docker", true, true, true));
+        assertEquals("Not applied: the sandbox runs with unrestricted network on. Apply restarts it with unrestricted network off.",
+            HeaderModel.pillTooltip("unrestricted network", false, true, false), "EXITED: a plain label");
+        assertNull(HeaderModel.pillTooltip("unrestricted network", false, false, false));
+    }
+
+    @Test
+    void applyOnlyWithStagingWhileRunningOrExited() {
+        final StagedChanges staged = new StagedChanges(false, null);
+        assertTrue(HeaderModel.of(snapshot(SessionState.RUNNING, INFO, null, null), false, HeaderModel.Checkout.NONE, NOW, staged).apply());
+        final HeaderModel exited = HeaderModel.of(snapshot(SessionState.EXITED, INFO, 1, null), false, HeaderModel.Checkout.NONE, NOW, staged);
+        assertTrue(exited.apply(), "the staging survives an exit");
+        assertTrue(exited.dockerStaged(), "the plain label keeps showing the staged target");
+        assertTrue(HeaderModel.of(snapshot(SessionState.EXITED, null, 1, null), false, HeaderModel.Checkout.NONE, NOW, staged).apply(),
+            "EXITED regardless of metadata");
+        assertFalse(HeaderModel.of(snapshot(SessionState.RUNNING, INFO, null, null), false, HeaderModel.Checkout.NONE, NOW).apply(),
+            "nothing staged");
+        for (SandboxSession.Snapshot other : List.of(
+            snapshot(SessionState.STARTING, null, null, null),
+            snapshot(SessionState.RUNNING, null, null, null),
+            snapshot(SessionState.STOPPING, INFO, null, NOW),
+            restarting(NOW),
+            snapshot(SessionState.CLOSED, INFO, 0, null)
+        )) {
+            assertFalse(HeaderModel.of(other, false, HeaderModel.Checkout.NONE, NOW, staged).apply(), other.toString());
+        }
+        final HeaderModel restartingModel = HeaderModel.of(restarting(NOW), false, HeaderModel.Checkout.NONE, NOW, staged);
+        assertFalse(restartingModel.docker(), "while restarting the pill keeps showing the staged target");
+        assertTrue(restartingModel.dockerStaged());
+    }
+
+    @Test
     void relaunchOfAnExitedSandboxShowsRestartingWithoutExitCode() {
         // while the new process is spawned the session is STOPPING with a pending restart; the old exit code is kept
         final SandboxSession.Snapshot relaunching = new SandboxSession.Snapshot(

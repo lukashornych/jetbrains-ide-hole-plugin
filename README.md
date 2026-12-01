@@ -31,8 +31,9 @@ network policy. This plugin gives Hole a home in the IDE:
 - a **New Sandbox** dialog with every `hole start` option and a live command preview,
 - **favourites** — saved sandbox configurations for this project or all projects, one click to start,
 - a **sandbox header** with the project, sandbox information (the instance), the network mode (restricted or
-  unrestricted) and Docker-in-Docker — click either pill to restart the sandbox with it toggled — plus *Restart* (also
-  of a sandbox whose start failed), *Network…*, *Libraries…* and a gear with the settings files,
+  unrestricted) and Docker-in-Docker — click either pill to stage the toggled value, then *Apply* restarts the sandbox
+  with all staged changes at once — plus *Restart* (also of a sandbox whose start failed), *Network…*, *Libraries…* and
+  a gear with the settings files,
 - a **Network** window to allow blocked domains while the sandbox runs (`hole modify` with a GUI), optionally saving
   them to the global or project settings file as well (and removing them from there again),
 - a **Libraries** window to add, change or remove the libraries (extra mounted directories) of the global or project
@@ -75,9 +76,10 @@ of the project are offered in the dropdown — tick the sandbox options you need
 Shell* opens a shell in the sandbox instead of the agent.
 
 *Save as Favourite…* stores the configuration; favourites appear on the tool window's start page and in the popup
-of `+` (Shift+click starts one in Debug Shell, in both places). A favourite does not store the project path: it
-starts in the IDE project, or — when the project has git worktrees — in the project or a worktree you pick from a
-short list. Project favourites are stored in `.idea/hole.xml`, so they can be shared through version control.
+of `+` (Shift+click starts one in Debug Shell, in both places). A favourite may store a project path and then always
+starts there; without one, a short list asks where to start: the IDE project, one of its git worktrees, or a folder
+outside the project (*Open External Folder…* and the ten most recent external folders). Project favourites are stored
+in `.idea/hole.xml`, so they can be shared through version control.
 
 To watch several sandboxes at once, split the tool window: right-click a tab and choose *Split Right* or
 *Split Down*, or drag a tab to an edge of the window. Each pane has its own `+`, and a new sandbox opens in the pane

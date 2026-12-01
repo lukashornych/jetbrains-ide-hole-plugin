@@ -50,7 +50,7 @@ kept after an IDE restart (sandboxes are not either). In IntelliJ 2025.2 and 202
 `ide.allow.split.and.reorder.in.tool.window` turns the split and tab drag and drop off for all tool windows.
 
 **Where a new sandbox opens:** in the pane whose `+` was clicked (also when the start goes through the
-New Sandbox dialog, a favourite or the worktree popup opened from it); otherwise in the pane of the most recently
+New Sandbox dialog, a favourite or the location popup opened from it); otherwise in the pane of the most recently
 selected sandbox tab; otherwise in the first (left or top) pane. "Selected" means selecting a tab: clicking into the
 terminal of a pane whose tab is already selected does not count.
 
@@ -71,21 +71,38 @@ The empty state follows saved favourites at once.
 
 ### Starting a favourite
 
-A favourite does not store a project path; where it runs is decided when it starts. The plugin lists the git worktrees
-of the IDE project root (`git worktree list --porcelain`, in the background, anew for every start):
+A favourite may store a **project path** (see [Edit Favourites dialog](#edit-favourites-dialog)). When it does, the
+favourite starts there at once: a relative path against the IDE project root (`.` is the root itself), `~` against
+the home directory of the user's shell; no git listing and no popup. When the stored path is not a directory on this
+machine (e.g. a global favourite roamed by Settings Sync), a warning balloon says *The project path '<path>' of
+favourite '<name>' does not exist; choose where to start.* and the location popup below opens instead.
 
-- **No linked worktree** – also when the project is not a git repository, `git` is missing or fails – the favourite
-  starts at once in the IDE project root (`.`).
-- **Linked worktrees** – a popup *Start '<name>' in* lists *Project root* first (selected) and, below a separator,
-  every other non-bare worktree with its branch (the folder name when detached) and its absolute path in grey; the
-  worktree the project root lies in is not listed again. Speed search filters the list. Choosing an entry starts the
-  favourite there; **Escape** cancels the start. The popup opens underneath `+`, or in the middle of the tool window
-  for the start page.
+A favourite without a stored path (every favourite of older versions) always opens the popup *Start '<name>' in*,
+also without worktrees, outside git, or when `git` fails. It is built in the background, anew for every start, and
+lists from top to bottom:
+
+1. **Project root** – first and selected, with the absolute project root in grey; starts in `.`.
+2. A separator **Worktrees**, then every other non-bare worktree of the IDE project root
+   (`git worktree list --porcelain`) with its branch (the folder name when detached) and its absolute path in grey; the
+   worktree the project root lies in is not listed again. Omitted when there is no other worktree.
+3. A separator **External**:
+   - **Open External Folder…** (folder icon) – a folder chooser *Start '<name>' in Folder*; choosing a folder starts
+     the favourite there (its absolute path) and records it as a recent external folder; *Cancel* starts nothing.
+   - Up to **10 recent external folders**, most recent first: the folder name, its absolute path in grey, and an inline
+     **X** (*Remove from Recent Folders*). Choosing a row starts the favourite there and moves the folder to the top.
+     The X forgets the folder; the popup closes and opens again at the same place without the row. A folder that no
+     longer exists stays listed with *(not found)* after its path (an unmounted volume may come back); choosing it
+     shows the error balloon *The folder <path> no longer exists.* and starts nothing.
+
+Speed search filters all rows; **Escape** cancels the start. The popup opens underneath `+`, or in the middle of the
+tool window for the start page. Only the *External* section records folders (not the New Sandbox dialog). The recent
+folders are global for the IDE, compared by their normalised absolute path, and stored in `options/hole.xml` without
+roaming (the paths are specific to the machine); the 11th falls off the end.
 
 The mode is decided by the click on the favourite: a Shift+click starts the chosen location in Debug Shell (the popup
 shows *Debug Shell*), and Shift in the location popup is not read. A worktree starts at its top level, also when the
-IDE project is a sub-directory of the repository (no sub-directory mapping); *Project root* starts in `.`. Restart
-and the Docker-in-Docker toggle keep the chosen location.
+IDE project is a sub-directory of the repository (no sub-directory mapping). Restart and the staged pill changes keep
+the chosen location.
 
 ### Sandbox tab body
 
@@ -112,13 +129,14 @@ The **header** shows, in this order:
   git is missing or fails, the project folder name is shown,
 - a *Debug Shell* pill for debug runs,
 - the **Network** mode: a yellow `RESTRICTED` pill by default, a red `UNRESTRICTED` pill when the sandbox was started
-  with `-u` (`flags.unrestricted` of `hole list`); while the sandbox runs, clicking the pill restarts it with
-  unrestricted network toggled (see *Restart* below; the favourite is not changed). The allow list itself is shown
-  only in the *Network…* window,
-- whether the Docker-in-Docker sidecar is enabled; while the sandbox runs, clicking the pill restarts it with
-  Docker-in-Docker toggled (see *Restart* below; the favourite it was started from is not changed),
-- a small toolbar at the right end with **Sandbox Information** (an outlined *i*, opening a dialog with the instance
-  ID, copyable), **Restart** (enabled while the sandbox runs or has exited), **Network…** and
+  with `-u` (`flags.unrestricted` of `hole list`); while the sandbox runs, clicking the pill **stages** unrestricted
+  network toggled for the next restart (see *Staged changes* below; the favourite is not changed). The allow list
+  itself is shown only in the *Network…* window,
+- whether the Docker-in-Docker sidecar is enabled (`ON` / `NO`); while the sandbox runs, clicking the pill stages
+  Docker-in-Docker toggled (see *Staged changes* below; the favourite it was started from is not changed),
+- a small toolbar at the right end with **Apply** (shown with its text, only while changes are staged and the sandbox
+  runs or has exited; tooltip *Restart the sandbox with the staged changes*), **Sandbox Information** (an outlined
+  *i*, opening a dialog with the instance ID, copyable), **Restart** (enabled while the sandbox runs or has exited), **Network…** and
   **Libraries…** (both enabled only while the sandbox runs), and last a **Settings Files** gear (enabled once Hole
   has reported the instance).
 
@@ -138,11 +156,25 @@ stopping, the header shows *Stopping for N s* (*Restarting for N s* during a res
 After Hole has failed, the header shows *Exited with code N* with a **Close** button, and the toolbar's **Restart**
 starts it again; the Network and Docker pills stay plain labels then.
 
-**Restart** of a running sandbox (toolbar, or the Network / Docker pill) always asks first: *Restart 'claude' in
-'my-project'? The agent session ends and a new sandbox starts in this tab.* (with *with unrestricted network
-enabled/disabled* or *with Docker-in-Docker enabled/disabled* for the pills), plus *N network entries added with
-'hole modify' will be lost.* when `hole list` reports runtime entries. There is no *Do not ask again*. Restart of an
-exited sandbox (toolbar) asks nothing: there is no agent session to lose. See [Sandbox lifecycle](#sandbox-lifecycle)
+**Staged changes.** A click on the Network or Docker pill of a running sandbox neither asks nor restarts: the pill
+shows the **target** value (e.g. Docker `ON` while the sandbox runs without it) with a small warning icon left of the
+text, and **Apply** appears in the toolbar. The tooltip of a staged pill reads *Not applied: the sandbox runs with
+Docker-in-Docker off. Apply restarts it with Docker-in-Docker on. Click again to undo.* (likewise *unrestricted
+network on/off*); an unstaged clickable pill reads *Click to turn Docker-in-Docker on (applies on restart)*. A second
+click toggles back to the running value and removes the change; when nothing is left, Apply disappears. The staging
+belongs to the tab and lives in memory only: it is not written to the favourite, it dies with the tab, it survives the
+sandbox exiting with an error (the plain-label pills keep showing the staged target with the marker, and Apply stays),
+and while a restart is pending (*Restarting for N s*) the pills keep showing the target. It is dropped once a new
+process has started with the staged values; a restart that was refused (e.g. the shell environment could not be read)
+keeps it. **Every restart of the tab takes the staged changes**: Apply, the toolbar Restart, and the restart offered
+by the Network and Libraries windows on close.
+
+**Restart** of a running sandbox (Apply, toolbar, Network or Libraries window) always asks first: *Restart 'claude'
+in 'my-project'? The agent session ends and a new sandbox starts in this tab.*, naming the staged changes in the order
+of the pills (*Restart 'claude' in 'my-project' with unrestricted network disabled and Docker-in-Docker enabled? …*),
+plus *N network entries added with 'hole modify' will be lost.* when `hole list` reports runtime entries. *Cancel*
+keeps the staging. There is no *Do not ask again*. Restart of an exited sandbox (Apply or toolbar) asks nothing:
+there is no agent session to lose. See [Sandbox lifecycle](#sandbox-lifecycle)
 for what a restart does.
 
 ### Runtime network
@@ -378,8 +410,11 @@ Form fields:
 
 Buttons:
 
-- **Save as Favourite…** – opens *Edit Favourites* with a new favourite prefilled from the current form, except for the
-  project path, which a favourite does not store.
+- **Save as Favourite…** – first asks (*Save as Favourite*): *Store the project path '<path>' in the favourite? It
+  will always start there. Otherwise the location is chosen at every start.* with **Store Path**, **Choose at Start**
+  and **Cancel** (asked also for `.`, which is how a project without worktrees skips the location popup). Cancel
+  aborts; otherwise *Edit Favourites* opens with a new favourite prefilled from the current form, with the path as
+  typed (`~` not expanded) or without one.
 - **Cancel**.
 - **Start in Debug Shell** – an alternative run, not a checkbox. It uses the same form, adds `-d`, and leaves out the
   agent arguments (Hole does not accept `-d` together with arguments after `--`).
@@ -388,16 +423,19 @@ Buttons:
 ### Edit Favourites dialog
 
 A master–detail dialog: the list of favourites on the left (grouped *This project* / *All projects*, with add,
-remove and copy actions, the agent as the tooltip of a row), the same form as New Sandbox without the **Project path**
-on the right, plus:
+remove and copy actions, the agent as the tooltip of a row), the same form as New Sandbox on the right, plus:
 
 - **Name**,
-- **Stored in** – *This project* (`.idea/hole.xml`) or *All projects* (IDE application settings), with the hint
-  *The project path is chosen at start: the project root, or a git worktree of it when there is one.*
+- **Stored in** – *This project* (`.idea/hole.xml`) or *All projects* (IDE application settings).
 
-The settings links and the command preview use the IDE project root (`.`), the location of a start without linked
-worktrees; a start in a worktree uses that worktree instead (see [Starting a favourite](#starting-a-favourite)).
-Favourites saved by older versions with a project path load without it.
+The **Project path** is **optional** here: empty (shown as *Choose at start*) means the location popup at every start
+(see [Starting a favourite](#starting-a-favourite)). Its hint reads *Empty: choose the project root, a git worktree or
+an external folder at every start. `.` is the IDE project root.*, for *All projects* followed by *An absolute path may
+not exist on your other machines (Settings Sync); then the location is asked.* A non-empty path is validated as in New
+Sandbox (a relative path against the current project) and stored as typed (`~` is expanded at start); an empty one is
+not validated. The settings links and the command preview use the stored path, or `.` when it is empty. Copying a
+favourite copies its path. Favourites saved by versions before 2026-10-28 with a `projectPath` option load without a
+path (the old values are ignored); the stored path is a new option, `fixedProjectPath`.
 
 ### Hole settings files
 
@@ -477,7 +515,8 @@ writes Ctrl-C (`0x03`) to the pty.
   tab shows the stopping state, and when the process exits the tab closes and the previously selected tab is selected.
   After 30 seconds the header offers *Force Stop*, which sends SIGKILL to the process group; Hole's watchdog survives
   it and finishes the teardown in the background.
-- **Restart** (header toolbar, Network or Docker pill, only while running): SIGINT to the process group like a
+- **Restart** (header toolbar, Apply, Network window, Libraries window; only while running; with the staged pill
+  changes): SIGINT to the process group like a
   close; once the process has exited, `hole start` runs again **in the same tab** with a **new instance ID** (after
   Force Stop or Hole's relay timeout the old one is still taken), the same mode (agent / debug shell), the possibly
   changed config, a freshly read shell environment and a fresh probe of Hole (executable and environment may have
@@ -485,7 +524,7 @@ writes Ctrl-C (`0x03`) to the pty.
   restart only kills the old process; the restart goes on. A close request during a pending restart wins and closes
   the tab. When the new process cannot be started, the tab shows *Exited with code N* and a notification tells the
   user that the sandbox has stopped and the new Hole process could not be started.
-- **Restart of an exited sandbox** (header toolbar; no confirmation): there is
+- **Restart of an exited sandbox** (header toolbar or Apply; no confirmation; with the staged pill changes): there is
   no process to stop, so `hole start` runs again at once **in the same tab** with a new instance ID, the same mode and
   config, a freshly read shell environment and a fresh probe of Hole, exactly as above. While the new process is
   spawned the header shows *Restarting for N s* without *Force Stop* (there is no process to kill yet); a second

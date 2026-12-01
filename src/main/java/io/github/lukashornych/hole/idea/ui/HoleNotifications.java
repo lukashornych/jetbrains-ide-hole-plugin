@@ -90,9 +90,29 @@ public final class HoleNotifications implements StartFailureNotifier {
      * @param reason why, for the user
      */
     public void imagePasteFailed(@NotNull String reason) {
+        plain("Image not pasted", reason, NotificationType.WARNING);
+    }
+
+    /**
+     * A recent external folder chosen in the location popup does not exist any more; nothing was started.
+     */
+    public void externalFolderMissing(@NotNull String path) {
+        plain("Hole sandbox not started", "The folder " + path + " no longer exists.", NotificationType.ERROR);
+    }
+
+    /**
+     * The stored project path of a favourite does not exist here; the location popup is shown instead.
+     */
+    public void favouritePathMissing(@NotNull String path, @NotNull String favourite) {
+        plain("Project path not found",
+            "The project path '" + path + "' of favourite '" + favourite + "' does not exist; choose where to start.",
+            NotificationType.WARNING);
+    }
+
+    private void plain(@NotNull String title, @NotNull String message, @NotNull NotificationType type) {
         NotificationGroupManager.getInstance()
             .getNotificationGroup(GROUP_ID)
-            .createNotification("Image not pasted", reason, NotificationType.WARNING)
+            .createNotification(title, message, type)
             .notify(this.project);
     }
 

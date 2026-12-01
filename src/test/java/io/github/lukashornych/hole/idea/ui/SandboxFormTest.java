@@ -12,8 +12,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * The combo suggestions are replaced only when they changed: the debounced checks run after every keystroke, and a
- * new model closes the dropdown and resets the caret. Without an editable project path (Edit Favourites) the
- * configuration has `.` and no project path problems.
+ * new model closes the dropdown and resets the caret. An optional project path (Edit Favourites) is kept as typed and
+ * may be empty, which has no project path problems.
  */
 class SandboxFormTest {
 
@@ -39,27 +39,43 @@ class SandboxFormTest {
     }
 
     @Test
-    void editableProjectPathIsNormalised() {
-        assertEquals("/home/user/work", SandboxForm.projectPath(true, " ~/work ", "/home/user"));
-        assertEquals("../other", SandboxForm.projectPath(true, "../other", "/home/user"));
+    void requiredProjectPathIsNormalised() {
+        assertEquals("/home/user/work", SandboxForm.projectPath(SandboxForm.PathMode.REQUIRED, " ~/work ", "/home/user"));
+        assertEquals("../other", SandboxForm.projectPath(SandboxForm.PathMode.REQUIRED, "../other", "/home/user"));
+        assertEquals("/home/user/work", SandboxForm.effectiveProjectPath(SandboxForm.PathMode.REQUIRED, "~/work", "/home/user"));
     }
 
     @Test
-    void notEditableProjectPathIsTheProjectRoot() {
-        assertEquals(".", SandboxForm.projectPath(false, "../other", "/home/user"));
-        assertEquals(".", SandboxForm.projectPath(false, "", "/home/user"));
+    void optionalProjectPathIsKeptAsTyped() {
+        assertEquals("", SandboxForm.projectPath(SandboxForm.PathMode.OPTIONAL, "  ", "/home/user"), "blank: choose at start");
+        assertEquals("~/work", SandboxForm.projectPath(SandboxForm.PathMode.OPTIONAL, " ~/work ", "/home/user"),
+            "stored unexpanded, the start expands it");
+        assertEquals(".", SandboxForm.effectiveProjectPath(SandboxForm.PathMode.OPTIONAL, "", "/home/user"),
+            "the preview and the checks use the project root");
+        assertEquals("/home/user/work", SandboxForm.effectiveProjectPath(SandboxForm.PathMode.OPTIONAL, "~/work", "/home/user"));
     }
 
     @Test
-    void projectPathProblemsOnlyWhenEditable() {
+    void projectPathProblemsUnlessAnOptionalPathIsBlank() {
         final SandboxConfig config = SandboxConfig.defaults().withProjectPath("~bob/work").withAgent("");
         assertEquals(
             List.of(SandboxFormValidator.Field.AGENT, SandboxFormValidator.Field.PROJECT_PATH),
-            SandboxForm.problems(true, config, null).stream().map(SandboxFormValidator.Problem::field).toList()
+            fields(SandboxForm.problems(SandboxForm.PathMode.REQUIRED, "~bob/work", config, null))
+        );
+        assertEquals(
+            List.of(SandboxFormValidator.Field.AGENT, SandboxFormValidator.Field.PROJECT_PATH),
+            fields(SandboxForm.problems(SandboxForm.PathMode.OPTIONAL, "~bob/work", config, null)),
+            "a non-blank optional path is validated"
         );
         assertEquals(
             List.of(SandboxFormValidator.Field.AGENT),
-            SandboxForm.problems(false, config, null).stream().map(SandboxFormValidator.Problem::field).toList()
+            fields(SandboxForm.problems(SandboxForm.PathMode.OPTIONAL, " ", config, null))
         );
+        assertEquals(List.of(), fields(SandboxForm.problems(SandboxForm.PathMode.OPTIONAL, "~/work",
+            SandboxConfig.defaults().withProjectPath("/home/user/work"), null)), "`~/` is validated expanded");
+    }
+
+    private static List<SandboxFormValidator.Field> fields(List<SandboxFormValidator.Problem> problems) {
+        return problems.stream().map(SandboxFormValidator.Problem::field).toList();
     }
 }
