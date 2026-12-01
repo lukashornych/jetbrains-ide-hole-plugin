@@ -31,7 +31,7 @@ final class FavouritesPopupStep extends BaseListPopupStep<FavouritesPopupStep.It
     private final Consumer<ListPopup> placement;
 
     /**
-     * @param placement shows the popup that asks for a git worktree, like the favourites popup itself
+     * @param placement shows the popup that asks where to start, like the favourites popup itself
      */
     FavouritesPopupStep(
         @NotNull Project project, @NotNull List<Favourite> favourites, @Nullable HoleCapability capability,

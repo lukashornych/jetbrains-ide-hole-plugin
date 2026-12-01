@@ -1,14 +1,14 @@
 ---
 title: Favourites store no project path; the project root or a git worktree is chosen at start
 date: 2026-10-28
-updated: 2026-10-28 16:02
-status: accepted
+updated: 2026-11-30 09:07
+status: superseded
 kind: feature
 issues: []
 prs: []
 areas: [src/main/java/io/github/lukashornych/hole/idea/model, src/main/java/io/github/lukashornych/hole/idea/storage, src/main/java/io/github/lukashornych/hole/idea/ui]
 supersedes: []
-superseded-by: []
+superseded-by: [2026-12-01-favourite-may-store-a-project-path]
 relates: []
 ---
 
@@ -95,6 +95,13 @@ project has no worktrees. Option B would win again if favourites had to target f
 - **No progress or cancel UI** while `git worktree list` runs (10 s timeout, `git/WorktreeLister.TIMEOUT`), mirroring
   `ProjectPathCombo`; a hanging git delays the start silently.
 
+## Related work
+
+- [2026-12-01-favourite-may-store-a-project-path](2026-12-01-favourite-may-store-a-project-path.md) — supersedes this
+  record: a favourite may store a project path again (optional, under a new option name), and the location popup is
+  always shown, with an External section.
+
 ## Timeline
 
 - **2026-10-28** — implemented and accepted
+- **2026-12-01** — superseded

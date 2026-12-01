@@ -21,10 +21,13 @@ import java.util.List;
  * @param debug           show the Debug Shell pill
  * @param pending         metadata has not arrived yet: show skeleton placeholders
  * @param metadata        metadata fields are known
- * @param docker          Docker-in-Docker sidecar enabled
- * @param dockerToggle    the Docker pill restarts the sandbox with Docker-in-Docker toggled (only while RUNNING)
- * @param unrestricted    started with unrestricted network (`-u`, `flags.unrestricted` of `hole list`)
- * @param networkToggle   the Network pill restarts the sandbox with unrestricted network toggled (only while RUNNING)
+ * @param docker          Docker-in-Docker sidecar shown: the staged value, otherwise Hole's
+ * @param dockerStaged    {@code docker} is staged for the next restart and differs from what the sandbox runs with
+ * @param dockerToggle    the Docker pill stages Docker-in-Docker toggled (only while RUNNING)
+ * @param unrestricted    unrestricted network shown: the staged value, otherwise the start flag Hole reports (`-u`,
+ *                        `flags.unrestricted` of `hole list`)
+ * @param unrestrictedStaged {@code unrestricted} is staged for the next restart
+ * @param networkToggle   the Network pill stages unrestricted network toggled (only while RUNNING)
  * @param globalUsed      the sandbox uses a global settings file (a `global(<path>)` label)
  * @param projectUsed     the sandbox uses a project settings file (a `project` or `project(<path>)` label)
  * @param settingsTooltip settings labels as in `hole list`, e.g. `global(~/.hole/settings.json)+project`
@@ -39,6 +42,7 @@ import java.util.List;
  * @param network         offer the Network window (only while RUNNING)
  * @param libraries       offer the Libraries window (only while RUNNING)
  * @param exited          "Exited with code N", {@code null} unless EXITED
+ * @param apply           offer Apply: changes are staged and the sandbox runs (with metadata) or has exited
  */
 public record HeaderModel(
     @NotNull String instanceId,
@@ -46,8 +50,10 @@ public record HeaderModel(
     boolean pending,
     boolean metadata,
     boolean docker,
+    boolean dockerStaged,
     boolean dockerToggle,
     boolean unrestricted,
+    boolean unrestrictedStaged,
     boolean networkToggle,
     boolean globalUsed,
     boolean projectUsed,
@@ -60,7 +66,8 @@ public record HeaderModel(
     boolean restart,
     boolean network,
     boolean libraries,
-    @Nullable String exited
+    @Nullable String exited,
+    boolean apply
 ) {
 
     /** Shown when Hole reported no settings files. */
@@ -71,15 +78,27 @@ public record HeaderModel(
     private static final String PROJECT_LABEL = "project";
 
     /**
+     * Builds the model without staged changes.
+     */
+    @NotNull
+    public static HeaderModel of(@NotNull SandboxSession.Snapshot snapshot, boolean debug, @NotNull Checkout checkout, @NotNull Instant now) {
+        return of(snapshot, debug, checkout, now, StagedChanges.none());
+    }
+
+    /**
      * Builds the model.
      *
      * @param snapshot session state
      * @param debug    the session runs a debug shell
      * @param checkout the git checkout the project directory lies in
      * @param now      current time (stopping timer)
+     * @param staged   pill changes waiting for the next restart of the tab
      */
     @NotNull
-    public static HeaderModel of(@NotNull SandboxSession.Snapshot snapshot, boolean debug, @NotNull Checkout checkout, @NotNull Instant now) {
+    static HeaderModel of(
+        @NotNull SandboxSession.Snapshot snapshot, boolean debug, @NotNull Checkout checkout, @NotNull Instant now,
+        @NotNull StagedChanges staged
+    ) {
         final InstanceInfo info = snapshot.info();
         final boolean alive = snapshot.state().isAlive();
         final boolean running = snapshot.state() == SessionState.RUNNING;
@@ -94,14 +113,18 @@ public record HeaderModel(
         final String exited = exitedState
             ? "Exited with code " + snapshot.exitCode()
             : null;
+        final boolean runningDocker = info != null && info.docker();
+        final boolean runningUnrestricted = info != null && info.flags().unrestricted();
         return new HeaderModel(
             snapshot.instanceId(),
             debug,
             info == null && alive,
             info != null,
-            info != null && info.docker(),
+            info != null && staged.effectiveDocker(runningDocker),
+            info != null && staged.effectiveDocker(runningDocker) != runningDocker,
             running && info != null,
-            info != null && info.flags().unrestricted(),
+            info != null && staged.effectiveUnrestricted(runningUnrestricted),
+            info != null && staged.effectiveUnrestricted(runningUnrestricted) != runningUnrestricted,
             running && info != null,
             info != null && info.settings().stream().anyMatch(label -> label.startsWith(GLOBAL_LABEL + "(")),
             info != null && info.settings().stream().anyMatch(
@@ -115,8 +138,32 @@ public record HeaderModel(
             running || exitedState,
             running,
             running,
-            exited
+            exited,
+            !staged.isEmpty() && (running && info != null || exitedState)
         );
+    }
+
+    /**
+     * Returns the tooltip of a Network or Docker pill, {@code null} for a plain label.
+     *
+     * @param option    the option the pill shows, e.g. `Docker-in-Docker`
+     * @param shown     the value the pill shows (the staged target when staged)
+     * @param staged    the value is staged and not applied yet
+     * @param clickable a click stages the toggled value
+     */
+    @Nullable
+    static String pillTooltip(@NotNull String option, boolean shown, boolean staged, boolean clickable) {
+        if (staged) {
+            final String text = "Not applied: the sandbox runs with " + option + " " + onOff(!shown) + ". Apply restarts it with "
+                + option + " " + onOff(shown) + ".";
+            return clickable ? text + " Click again to undo." : text;
+        }
+        return clickable ? "Click to turn " + option + " " + onOff(!shown) + " (applies on restart)" : null;
+    }
+
+    @NotNull
+    private static String onOff(boolean value) {
+        return value ? "on" : "off";
     }
 
     /**

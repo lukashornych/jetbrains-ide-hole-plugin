@@ -53,8 +53,8 @@ All packages below are under `io.github.lukashornych.hole.idea`.
 | `process` | `CliRunner` runs short-lived, non-interactive commands with captured output and a timeout; `ExecutableLocator` resolves executables on the user's `PATH`; `ShellEnvironment` reads the user's shell environment. `CliRunner` is not used for `hole start`. |
 | `hole` | One client per Hole command (`HoleListClient`, `HoleSettingsClient`, `HoleModifyClient`) with its parser; `HoleExecutable` locates and probes `hole`; `HoleCommandBuilder` builds every argument list; `InstanceIdGenerator`; `MetadataPoller`. |
 | `session` | The lifecycle of one sandbox (`SandboxSession`) and of all sandboxes of a project (`SandboxSessionManager`); the pty (`HoleTerminalRunner`, `HoleTtyConnector`); process-group signals (`ProcessSignaller`); image paste folders (`PasteDirectory`, `PasteStore`); clipboard writes (`Osc52Parser`, `ClipboardSink`). |
-| `storage` | `PersistentStateComponent` services: plugin settings and favourites of both scopes. Null handling of persisted state lives here. |
-| `ui` | Tool window, sandbox tabs and their header, New Sandbox / Edit Favourites dialogs with the shared `SandboxForm`, favourite starts (`FavouriteStarter`: project root or a git worktree from `StartLocations`), settings page, notifications, terminal path links and image paste key handling. |
+| `storage` | `PersistentStateComponent` services: plugin settings, favourites of both scopes and the recent external folders (`RecentExternalFolders`). Null handling of persisted state lives here. |
+| `ui` | Tool window, sandbox tabs and their header, New Sandbox / Edit Favourites dialogs with the shared `SandboxForm`, favourite starts (`FavouriteStarter`: the stored project path, or a location popup — an action group popup for its titled separators, grey paths and inline X — with the project root, git worktrees and external folders from `StartLocations`), settings page, notifications, terminal path links and image paste key handling. |
 | `ui/settings` | `SettingsDocuments` reads and changes a sandbox's settings files through their IDE documents (`hole settings get\|create` names them) for the Network and Libraries windows; a leaf package, so `ui`, `ui/network` and `ui/library` depend on it without a cycle. |
 | `ui/network` | The runtime Network window over `hole modify`; `SettingsEntrySaver` reads and changes its entries in the settings files (`hole.SettingsEntries` edits the JSON). |
 | `ui/library` | The Libraries window: `LibraryFiles` reads both settings files as Hole merges them and adds, changes or removes a library (`hole.SettingsLibraries` edits the JSON); `LibraryTableModel` builds the rows (sources, *restart to apply* marks against the per-instance snapshot the tab keeps, duplicate warnings). |
@@ -109,6 +109,11 @@ status, which can be missed between two polls.
   checks EXITED**, then runs the second half of a restart (`restartExited`). Leaving it EXITED during the spawn would
   break two things: a Close in EXITED goes straight to CLOSED without `closeRequested`, so the spawned process would
   revive a closed tab; and a second Restart would spawn a second `hole start` and orphan one of them.
+- **Staged pill changes** belong to the tab (`SandboxTabPanel`, an immutable `StagedChanges`), not to the session:
+  they are UI intent for the next start. Every restart from the tab passes `staged.apply(config)` to
+  `SandboxSessionManager.restart`. The staging is not cleared there, because the restart completes later off the EDT
+  and may be refused (`false`) or retried after an environment failure; instead `reconnect()` (a new process was
+  installed) drops the entries the new `launch().config()` already has.
 - **Thread safety.** `SandboxSession` is thread-safe; its listeners are called on whichever thread caused the change
   (process reaper, poller, terminal emulator) and must switch to the EDT themselves.
 
@@ -220,12 +225,17 @@ newer Hole does not break the plugin.
 | What | Where | Service |
 |------|-------|---------|
 | Plugin settings (path of `hole`) | `options/hole.xml` in the IDE configuration, not roamed by Settings Sync (machine-specific) | `HolePluginSettings` |
+| Recent external folders of the location popup | `options/hole.xml` as well (component `HoleRecentExternalFolders`), not roamed | `RecentExternalFolders` |
 | Favourites of *All projects* | `options/holeFavourites.xml` in the IDE configuration | `GlobalFavouritesService` |
 | Favourites of *This project* | `.idea/hole.xml`, shareable through version control | `ProjectFavouritesService` |
 
 Persisted beans (`FavouriteBean`, `FavouritesState`) are mutable with no-arg constructors, as the XML serializer
-requires, and convert to and from the immutable `model` records. A favourite has no project path (`Favourite`
-normalises its config to `.`); the `projectPath` option written by older versions is ignored on load. Saving
+requires, and convert to and from the immutable `model` records. A favourite's config always holds `.` (`Favourite`
+normalises it); its optional own project path is the separate component `Favourite.projectPath`, stored as
+`fixedProjectPath`. The `projectPath` option written by versions before 2026-10-28 is ignored on load and must never
+be reused (see the [ADR](../adr/2026-12-01-favourite-may-store-a-project-path.md)). `RecentExternalFolders` replaces
+its state list on every change instead of mutating it, because the popup reads it on a pooled thread while the
+platform serialises the state on its own. Saving
 favourites publishes `FavouritesListener` on the application message bus, because favourites of *All projects* change
 the empty state of every open project.
 
@@ -247,11 +257,11 @@ The UI is split into a Swing-free model and a thin Swing part, so the logic is t
 | Model (tested without UI) | Swing part |
 |---------------------------|------------|
 | `SandboxSession`, `SessionState` | `SandboxTabPanel` |
-| `HeaderModel` | `SandboxHeaderPanel` |
+| `HeaderModel`, `StagedChanges` | `SandboxHeaderPanel`, `SandboxTabPanel` |
 | `EmptyStateModel` | `HoleEmptyState` |
 | `SessionPresentation` (tab texts) | `HoleToolWindowView` |
 | `SandboxFormValidator`, `FormChecks` | `SandboxForm` |
-| `StartLocations` | `FavouriteStarter` |
+| `StartLocations`, `FavouriteStarter.storedStartPath`, `RecentExternalFolders` list logic | `FavouriteStarter` |
 | `SettingsFileResolver` (question as a callback) | `SettingsFileOpener`, `SettingsFileLinks` |
 | `BlockedSuggestions` | `NetworkDialog`, `EntryInputDialog` |
 | `SettingsEntries` (settings JSON edit) | `SettingsEntrySaver` (IDE document) |
