@@ -23,6 +23,7 @@ import java.util.function.Supplier;
  * @param background   runs blocking work such as waiting for the end of the output
  * @param pastes       creates and deletes the paste directories of the image paste
  * @param clipboard    receives the clipboard writes (OSC 52) of the sandboxes
+ * @param sessionHooks creates and deletes the session hook folders of session tracking
  */
 public record SessionServices(
     @NotNull HoleTerminalRunner runner,
@@ -32,7 +33,8 @@ public record SessionServices(
     @NotNull Clock clock,
     @NotNull Executor background,
     @NotNull PasteDirectory pastes,
-    @NotNull ClipboardSink clipboard
+    @NotNull ClipboardSink clipboard,
+    @NotNull SessionHookFolder sessionHooks
 ) {
 
     public SessionServices {
@@ -44,6 +46,23 @@ public record SessionServices(
         Objects.requireNonNull(background, "background");
         Objects.requireNonNull(pastes, "pastes");
         Objects.requireNonNull(clipboard, "clipboard");
+        Objects.requireNonNull(sessionHooks, "sessionHooks");
+    }
+
+    /**
+     * Services without session hook folders: every sandbox starts without session tracking.
+     */
+    public SessionServices(
+        @NotNull HoleTerminalRunner runner,
+        @NotNull ProcessSignaller signaller,
+        @NotNull MetadataSource metadata,
+        @NotNull Supplier<String> instanceIds,
+        @NotNull Clock clock,
+        @NotNull Executor background,
+        @NotNull PasteDirectory pastes,
+        @NotNull ClipboardSink clipboard
+    ) {
+        this(runner, signaller, metadata, instanceIds, clock, background, pastes, clipboard, SessionHookFolder.disabled());
     }
 
     /**
@@ -60,7 +79,8 @@ public record SessionServices(
             Clock.systemUTC(),
             AppExecutorUtil.getAppExecutorService(),
             PasteDirectory.platform(),
-            ClipboardSink.platform(project)
+            ClipboardSink.platform(project),
+            SessionHookFolder.platform()
         );
     }
 }

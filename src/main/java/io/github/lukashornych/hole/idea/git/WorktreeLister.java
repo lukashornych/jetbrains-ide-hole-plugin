@@ -54,14 +54,20 @@ public final class WorktreeLister {
      * @throws CliException when git is not installed, the directory is not in a git repository, or git fails
      */
     public boolean isLinked(@NotNull Path directory) throws CliException {
-        Path real;
+        return isLinked(list(directory), realPath(directory));
+    }
+
+    /**
+     * Returns the physical path git prints for {@code directory} (e.g. /tmp is a symlink on macOS), or the normalized
+     * absolute path when it cannot be resolved.
+     */
+    @NotNull
+    public static Path realPath(@NotNull Path directory) {
         try {
-            // git prints physical paths (e.g. /tmp is a symlink on macOS)
-            real = directory.toRealPath();
+            return directory.toRealPath();
         } catch (IOException e) {
-            real = directory.toAbsolutePath().normalize();
+            return directory.toAbsolutePath().normalize();
         }
-        return isLinked(list(directory), real);
     }
 
     /**

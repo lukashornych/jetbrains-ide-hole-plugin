@@ -85,6 +85,25 @@ class LibraryTableModelTest {
     }
 
     @Test
+    void librariesOfTheProfileAreReadOnlyRows() {
+        final List<Row> rows = LibraryTableModel.rows(List.of(
+            library("~/shared", "~/shared", false, SettingsLibraries.Origin.GLOBAL)
+        ), null, List.of(), List.of(
+            new io.github.lukashornych.hole.idea.model.ResolvedSettings.LibraryEntry("~/shared", "~/shared", false),
+            new io.github.lukashornych.hole.idea.model.ResolvedSettings.LibraryEntry("~/work-lib", "/work-lib", true)
+        ), "profile 'work'", RESOLVER);
+
+        assertEquals(2, rows.size());
+        final Row profile = rows.get(1);
+        assertEquals("~/work-lib", profile.hostPath());
+        assertEquals("/work-lib", profile.mountPath());
+        assertTrue(profile.readWrite());
+        assertEquals(Source.PROFILE, profile.source());
+        assertEquals("profile 'work'", profile.sourceText());
+        assertFalse(profile.editable());
+    }
+
+    @Test
     void sameDirectoryUnderAnotherKeyIsWarnedAbout() {
         final List<Row> rows = LibraryTableModel.rows(List.of(
             library("~/lib", "/libs/lib", false, Origin.GLOBAL),

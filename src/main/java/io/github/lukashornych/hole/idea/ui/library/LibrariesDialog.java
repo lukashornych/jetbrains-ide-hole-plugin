@@ -15,6 +15,7 @@ import io.github.lukashornych.hole.idea.hole.HoleSettingsClient;
 import io.github.lukashornych.hole.idea.hole.SettingsLibraries;
 import io.github.lukashornych.hole.idea.model.Library;
 import io.github.lukashornych.hole.idea.session.SessionState;
+import io.github.lukashornych.hole.idea.ui.settings.ProfileSources;
 import io.github.lukashornych.hole.idea.ui.settings.SettingsDocuments;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -47,8 +48,12 @@ import java.util.function.Supplier;
  */
 public final class LibrariesDialog extends DialogWrapper {
 
-    /** Note under the table: what the window does not list. */
+    /** Note under the table: what the window does not list (Hole without `settings resolve`). */
     static final String NOT_LISTED = "Libraries of profiles and git worktree links are not listed. Changes apply when the sandbox starts again.";
+    /** Note under the table when the profile's libraries are listed. */
+    static final String NOT_LISTED_WITH_PROFILES = "Git worktree links are not listed. Changes apply when the sandbox starts again.";
+    /** Hint for a selected library of the profile; followed by the profile. */
+    static final String PROFILE_HINT = "From the ";
     /** Hint for a selected `--library` row. */
     static final String THIS_START_HINT = "Given with --library for this start — read-only here";
     /** Hint for a selected library that left the files. */
@@ -63,6 +68,11 @@ public final class LibrariesDialog extends DialogWrapper {
     private final String instanceId;
     private final Supplier<SessionState> state;
     private final Runnable onRestart;
+    /** Resolves the sandbox's merged settings; blocking, {@code null} result when there is no profile source. */
+    private final Supplier<ProfileSources.View> profiles;
+    /** Whether the profile's libraries are listed (Hole has `settings resolve`). */
+    private final boolean profilesListed;
+    private final JBLabel savedFiles = new JBLabel(ProfileSources.SAVED_FILES_HINT);
     private final LibraryTableModel model = new LibraryTableModel();
     private final JBTable table = new JBTable(this.model);
     private final JButton add = new JButton("Add…");
@@ -87,6 +97,8 @@ public final class LibrariesDialog extends DialogWrapper {
      * @param title      e.g. {@code Libraries · my-project · claude (k3x9a2)}
      * @param state      the sandbox's current state (a restart is offered only while it runs)
      * @param onRestart  asks for and runs the restart of the running sandbox
+     * @param profiles   resolves the sandbox's merged settings for the libraries of its profile (blocking)
+     * @param profilesListed Hole has `settings resolve`, so the profile's libraries are listed
      */
     public LibrariesDialog(
         @NotNull Project project,
@@ -96,9 +108,13 @@ public final class LibrariesDialog extends DialogWrapper {
         @NotNull String instanceId,
         @NotNull String title,
         @NotNull Supplier<SessionState> state,
-        @NotNull Runnable onRestart
+        @NotNull Runnable onRestart,
+        @NotNull Supplier<ProfileSources.View> profiles,
+        boolean profilesListed
     ) {
         super(project, true);
+        this.profiles = profiles;
+        this.profilesListed = profilesListed;
         this.files = new LibraryFiles(documents, Path.of(System.getProperty("user.home")));
         this.thisStart = List.copyOf(thisStart);
         this.snapshot = snapshot;
@@ -207,7 +223,9 @@ public final class LibrariesDialog extends DialogWrapper {
         this.banner.setVisible(false);
         this.hint.setForeground(UIUtil.getContextHelpForeground());
         this.exitedHint.setVisible(false);
-        final JBLabel note = new JBLabel(NOT_LISTED);
+        final JBLabel note = new JBLabel(this.profilesListed ? NOT_LISTED_WITH_PROFILES : NOT_LISTED);
+        this.savedFiles.setForeground(UIUtil.getContextHelpForeground());
+        this.savedFiles.setVisible(false);
         note.setForeground(UIUtil.getContextHelpForeground());
         final JPanel buttons = new JPanel(new FlowLayout(FlowLayout.LEFT, JBUI.scale(4), 0));
         buttons.add(this.add);
@@ -218,9 +236,10 @@ public final class LibrariesDialog extends DialogWrapper {
         south.setLayout(new BoxLayout(south, BoxLayout.Y_AXIS));
         south.add(this.hint);
         south.add(this.exitedHint);
+        south.add(this.savedFiles);
         south.add(note);
         south.add(buttons);
-        for (JComponent component : List.of(this.hint, this.exitedHint, note, buttons)) {
+        for (JComponent component : List.of(this.hint, this.exitedHint, this.savedFiles, note, buttons)) {
             component.setAlignmentX(0);
         }
         final JPanel panel = new JPanel(new BorderLayout(0, JBUI.scale(6)));
@@ -264,12 +283,16 @@ public final class LibrariesDialog extends DialogWrapper {
 
     private void load() {
         this.table.getEmptyText().setText("Loading…");
-        call(this.files::load, loaded -> {
+        call(() -> new Loaded(this.files.load(), this.profiles.get()), both -> {
+            final LibraryFiles.Loaded loaded = both.files();
+            final ProfileSources.View view = both.profile();
             if (loaded.problems().isEmpty()) {
                 // a file read as empty would make every library of the repaired file look new
                 this.snapshot.compareAndSet(null, loaded.libraries());
             }
-            this.model.set(LibraryTableModel.rows(loaded.libraries(), this.snapshot.get(), this.thisStart, this.files.resolver()));
+            this.model.set(LibraryTableModel.rows(loaded.libraries(), this.snapshot.get(), this.thisStart,
+                view == null ? List.of() : view.settings().libraryEntries(), view == null ? "" : view.sourceText(), this.files.resolver()));
+            this.savedFiles.setVisible(view != null && view.unsavedDocuments());
             this.table.getEmptyText().setText("No libraries");
             if (loaded.problems().isEmpty()) {
                 this.banner.setVisible(false);
@@ -371,6 +394,9 @@ public final class LibrariesDialog extends DialogWrapper {
         if (row.change() == LibraryTableModel.Change.REMOVED) {
             return REMOVED_HINT;
         }
+        if (row.source() == LibraryTableModel.Source.PROFILE) {
+            return PROFILE_HINT + row.sourceText() + " (or a profile it extends) — edit the settings file";
+        }
         return row.warning().isEmpty() ? " " : row.warning();
     }
 
@@ -383,5 +409,11 @@ public final class LibrariesDialog extends DialogWrapper {
         this.remove.setEnabled(idle && editable);
         this.refresh.setEnabled(idle);
         this.hint.setText(hint(row.orElse(null)));
+    }
+
+    /**
+     * The files and the profile source of one load.
+     */
+    private record Loaded(@NotNull LibraryFiles.Loaded files, @Nullable ProfileSources.View profile) {
     }
 }

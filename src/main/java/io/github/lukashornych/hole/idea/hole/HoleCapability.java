@@ -11,8 +11,19 @@ import java.nio.file.Path;
  * @param status     result of the probe; see {@link #canStart()}
  * @param executable the located executable, {@code null} when none was found
  * @param message    human-readable reason, empty for {@link Status#SUPPORTED}
+ * @param version    the version `hole version` reported, {@code null} when the probe could not tell
+ *                   ({@link Status#UNAVAILABLE}, {@link Status#NOT_FOUND})
  */
-public record HoleCapability(@NotNull Status status, @Nullable Path executable, @NotNull String message) {
+public record HoleCapability(
+    @NotNull Status status, @Nullable Path executable, @NotNull String message, @Nullable HoleVersion version
+) {
+
+    /**
+     * A capability without a known version.
+     */
+    public HoleCapability(@NotNull Status status, @Nullable Path executable, @NotNull String message) {
+        this(status, executable, message, null);
+    }
 
     /**
      * Whether the plugin can work with the located Hole.
@@ -36,6 +47,15 @@ public record HoleCapability(@NotNull Status status, @Nullable Path executable, 
      */
     public boolean isSupported() {
         return this.status == Status.SUPPORTED;
+    }
+
+    /**
+     * Returns {@code true} when the plugin may call `hole settings resolve`: Hole is {@link Status#SUPPORTED} with a
+     * version that has the command (see {@link HoleVersion#supportsResolve()}). Every consumer of `resolve` falls back
+     * to the behaviour without it otherwise.
+     */
+    public boolean supportsResolve() {
+        return this.status == Status.SUPPORTED && this.version != null && this.version.supportsResolve();
     }
 
     /**

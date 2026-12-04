@@ -17,6 +17,7 @@ import java.util.Optional;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -102,6 +103,32 @@ class HoleExecutableTest {
 
         assertEquals(HoleCapability.Status.SUPPORTED, executable.probe().status());
         assertEquals(1, this.hole.calls().size(), "positive result is cached");
+    }
+
+    @Test
+    void cachedProbeKeepsTheVersion() {
+        this.configured.set(this.hole.executable().toString());
+        this.hole.environment().put("FAKE_HOLE_VERSION", "hole 2.8.0");
+        final HoleExecutable executable = executable();
+
+        final HoleCapability first = executable.probe();
+        assertEquals("2.8.0", String.valueOf(first.version()));
+        assertTrue(first.supportsResolve());
+
+        final HoleCapability cached = executable.probe();
+        assertEquals(1, this.hole.calls().size(), "positive result is cached");
+        assertEquals("2.8.0", String.valueOf(cached.version()), "the version survives the cache");
+        assertTrue(cached.supportsResolve());
+        assertTrue(executable.lastCapability().supportsResolve());
+    }
+
+    @Test
+    void olderHoleHasNoResolve() {
+        this.configured.set(this.hole.executable().toString());
+        final HoleCapability capability = executable().probe();
+        assertTrue(capability.isSupported());
+        assertEquals("2.6.0", String.valueOf(capability.version()));
+        assertFalse(capability.supportsResolve());
     }
 
     @Test

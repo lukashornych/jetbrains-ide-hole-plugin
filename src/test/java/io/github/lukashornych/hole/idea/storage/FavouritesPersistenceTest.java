@@ -110,14 +110,49 @@ public class FavouritesPersistenceTest extends BasePlatformTestCase {
 
         final FavouriteBean loaded = XmlSerializer.deserialize(xml, FavouriteBean.class);
         assertEquals(GLOBAL, loaded.toFavourite(FavouriteScope.GLOBAL));
+        assertEquals("a legacy path does not skip the location popup", "", loaded.toFavourite(FavouriteScope.GLOBAL).projectPath());
         assertFalse("not written again", XmlSerializer.serialize(loaded).getChildren().stream()
             .anyMatch(option -> "projectPath".equals(option.getAttributeValue("name"))));
     }
 
-    public void testFavouriteHasNoProjectPath() {
+    public void testFavouriteConfigKeepsTheProjectRootAndTheStoredPathSeparately() {
         final Favourite typed = new Favourite("Typed", FavouriteScope.PROJECT, SandboxConfig.defaults().withProjectPath("../acme-cms-worktree"));
         assertEquals(".", typed.config().projectPath());
-        assertEquals(".", GLOBAL.withConfig(GLOBAL.config().withProjectPath("/work/other")).config().projectPath());
+        assertEquals("choose at start", "", typed.projectPath());
+        assertEquals("../other", GLOBAL.withProjectPath(" ../other ").projectPath());
+    }
+
+    public void testStoredProjectPathRoundTripInBothScopes() {
+        final Favourite project = FULL.withProjectPath("~/work/acme-cms");
+        final Element xml = XmlSerializer.serialize(FavouriteBean.of(project));
+        assertTrue(xml.getChildren().stream().anyMatch(option -> "fixedProjectPath".equals(option.getAttributeValue("name"))));
+        assertEquals(project, XmlSerializer.deserialize(xml, FavouriteBean.class).toFavourite(FavouriteScope.PROJECT));
+
+        final GlobalFavouritesService service = GlobalFavouritesService.getInstance();
+        service.setFavourites(List.of(GLOBAL.withProjectPath("/work/shared")));
+        try {
+            final GlobalFavouritesService loaded = new GlobalFavouritesService();
+            loaded.loadState(XmlSerializer.deserialize(XmlSerializer.serialize(service.getState()), FavouritesState.class));
+            assertEquals(List.of(GLOBAL.withProjectPath("/work/shared")), loaded.getFavourites());
+        } finally {
+            service.setFavourites(List.of());
+        }
+    }
+
+    public void testNullStoredProjectPathLoadsAsChooseAtStart() {
+        final FavouriteBean bean = FavouriteBean.of(GLOBAL);
+        bean.setFixedProjectPath(null);
+        assertEquals("", bean.toFavourite(FavouriteScope.GLOBAL).projectPath());
+    }
+
+    public void testNewOptionWinsOverTheLegacyOne() {
+        final Element xml = XmlSerializer.serialize(FavouriteBean.of(GLOBAL.withProjectPath("/work/acme-cms")));
+        xml.addContent(new Element("option").setAttribute("name", "projectPath").setAttribute("value", "."));
+
+        final FavouriteBean loaded = XmlSerializer.deserialize(xml, FavouriteBean.class);
+        assertEquals("/work/acme-cms", loaded.toFavourite(FavouriteScope.GLOBAL).projectPath());
+        assertFalse("the legacy option is never written", XmlSerializer.serialize(loaded).getChildren().stream()
+            .anyMatch(option -> "projectPath".equals(option.getAttributeValue("name"))));
     }
 
     public void testImagePasteOffRoundTrip() {

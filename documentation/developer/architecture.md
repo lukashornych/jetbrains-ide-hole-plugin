@@ -51,11 +51,12 @@ All packages below are under `io.github.lukashornych.hole.idea`.
 | Package | Responsibility |
 |---------|----------------|
 | `process` | `CliRunner` runs short-lived, non-interactive commands with captured output and a timeout; `ExecutableLocator` resolves executables on the user's `PATH`; `ShellEnvironment` reads the user's shell environment. `CliRunner` is not used for `hole start`. |
-| `hole` | One client per Hole command (`HoleListClient`, `HoleSettingsClient`, `HoleModifyClient`) with its parser; `HoleExecutable` locates and probes `hole`; `HoleCommandBuilder` builds every argument list; `InstanceIdGenerator`; `MetadataPoller`. |
-| `session` | The lifecycle of one sandbox (`SandboxSession`) and of all sandboxes of a project (`SandboxSessionManager`); the pty (`HoleTerminalRunner`, `HoleTtyConnector`); process-group signals (`ProcessSignaller`); image paste folders (`PasteDirectory`, `PasteStore`); clipboard writes (`Osc52Parser`, `ClipboardSink`). |
-| `storage` | `PersistentStateComponent` services: plugin settings and favourites of both scopes. Null handling of persisted state lives here. |
-| `ui` | Tool window, sandbox tabs and their header, New Sandbox / Edit Favourites dialogs with the shared `SandboxForm`, favourite starts (`FavouriteStarter`: project root or a git worktree from `StartLocations`), settings page, notifications, terminal path links and image paste key handling. |
-| `ui/settings` | `SettingsDocuments` reads and changes a sandbox's settings files through their IDE documents (`hole settings get\|create` names them) for the Network and Libraries windows; a leaf package, so `ui`, `ui/network` and `ui/library` depend on it without a cycle. |
+| `hole` | One client per Hole command (`HoleListClient`, `HoleSettingsClient`, `HoleSettingsResolveClient`, `HoleModifyClient`) with its parser; `HoleExecutable` locates and probes `hole`; `HoleCommandBuilder` builds every argument list; `HolePaths` is the plugin's only copy of Hole's path rules (`internal/hostenv`); `InstanceIdGenerator`; `MetadataPoller`. |
+| `agent` | Session tracking of Claude Code and Codex: `AgentKind` (folders, hook and resume arguments), `AgentHome` (the host folder of the sessions, from the resolved settings by Hole's mount rules), the session readers `ClaudeSessions` / `CodexSessions` (bounded, lenient reads of the agents' undocumented files), `AgentArgsConflict`. Depends on `hole` and `model` only. |
+| `session` | The lifecycle of one sandbox (`SandboxSession`) and of all sandboxes of a project (`SandboxSessionManager`); the pty (`HoleTerminalRunner`, `HoleTtyConnector`); process-group signals (`ProcessSignaller`); image paste folders (`PasteDirectory`, `PasteStore`); session hook folders (`SessionHookFolder`) and the resume decision (`SessionTracking`, `ResumePolicy`, `ResumeDecision`); clipboard writes (`Osc52Parser`, `ClipboardSink`). |
+| `storage` | `PersistentStateComponent` services: plugin settings, favourites of both scopes and the recent external folders (`RecentExternalFolders`). Null handling of persisted state lives here. |
+| `ui` | Tool window, sandbox tabs and their header, New Sandbox / Edit Favourites dialogs with the shared `SandboxForm`, favourite starts (`FavouriteStarter`: the stored project path, or a location popup — an action group popup for its titled separators, grey paths and inline X — with the project root, git worktrees and external folders from `StartLocations`), settings page, notifications, terminal path links and image paste key handling. |
+| `ui/settings` | `SettingsDocuments` reads and changes a sandbox's settings files through their IDE documents (`hole settings get\|create` names them) for the Network and Libraries windows, and `ProfileSources` resolves the sandbox's merged settings for the entries of its profile; a leaf package, so `ui`, `ui/network` and `ui/library` depend on it without a cycle. |
 | `ui/network` | The runtime Network window over `hole modify`; `SettingsEntrySaver` reads and changes its entries in the settings files (`hole.SettingsEntries` edits the JSON). |
 | `ui/library` | The Libraries window: `LibraryFiles` reads both settings files as Hole merges them and adds, changes or removes a library (`hole.SettingsLibraries` edits the JSON); `LibraryTableModel` builds the rows (sources, *restart to apply* marks against the per-instance snapshot the tab keeps, duplicate warnings). |
 | `model`, `git` | Immutable value records (`SandboxConfig`, `Favourite`, `InstanceInfo`, …) and `git worktree list --porcelain` parsing, incl. whether a directory lies in a linked worktree (shown in the sandbox header). |
@@ -77,8 +78,42 @@ a typo is reported instead of silently using another binary), `hole` on the user
 (Hole's install location). It then runs `hole version` once and parses it with `HoleVersion` into a
 `HoleCapability`: supported, too old (starting is disabled with a notice to run `hole update`), missing, or unknown
 (starting stays possible and Hole reports its own error in the tab). Every start and restart asks for the
-capability; a positive result is cached per executable path and modification time, so `hole update` or a changed
-setting triggers a new probe, and negative results are not cached at all.
+capability; a positive result is cached per executable path and modification time **together with the version**, so
+`hole update` or a changed setting triggers a new probe, and negative results are not cached at all. The capability
+carries the version: `supportsResolve()` (Hole 2.8.0, or a development build) gates every consumer of
+`hole settings resolve`; a failed `resolve` is never interpreted, because an older Hole fails it with the exit code of
+invalid settings.
+
+## Resolved settings in the start flow
+
+`SandboxSessionManager.startInBackground` / `restartInBackground` run: shell environment → probe → (with
+`supportsResolve()`) `hole settings resolve` through the `TrackingServices.SettingsResolver` seam, with a `CliRunner`
+built on **the environment of this start** → session tracking → spawn. A failed resolve tells the user through
+`StartFailureNotifier.resolveFailed` and starts nothing (a restart leaves the running sandbox alone). The printed
+document (`model/ResolvedSettings`) can hold literal secrets: it is never logged, its `toString` prints no content,
+the client returns a fixed message instead of Gson's (which quotes content), and Hole's stderr reaches only the
+balloon. `ResolvedSettings` holds values as written and applies Hole's defaults in its accessors; `HolePaths` expands
+them. The launch does not keep the document: `SandboxSession.Launch` gets only the derived `SessionTracking` (agent,
+host folder of the sessions, resume policy), present only when tracking is active.
+
+Session tracking for a start (`trackingForStart`): `AgentKind.of(spec)` → not a debug shell → `AgentHome.find`
+(the project's real path, like Hole's `EvalSymlinks`) → the consent (`TrackingServices.Preferences`, asked once
+through the `ConsentAsker` seam) → `AgentArgsConflict` → the sessions (`AgentSessions.list`) → the `SessionChooser`
+seam when there are some. Both questions are blocking seams because the manager's UI executor runs
+`invokeLater(…, ModalityState.any())`, which is not fit for a modal dialog: the IDE implementations
+(`ui/SessionTrackingDialogs`) show the consent dialog with `invokeAndWait` in the default modality. The session
+question is a `TrackingServices.SessionQuestion` the manager opens **before the environment read** when it will
+probably be asked (`openEarly`: consent given, no debug shell, `resolveLikely` — the last probe, never a new one), then
+`offer`s the sessions — an empty list when there is nothing to offer, so the open popup says *No sessions found*
+and waits instead of vanishing —, `await`s the answer, and `dismiss`es it on every error path (the outer `finally`
+guarantees it). A choice made while loading is read with `answered()`: *New Session* skips
+the listing, *Cancel* starts nothing. The IDE implementation (`ui/SessionPopupQuestion`) is a non-modal list popup;
+because a list popup's items are fixed, `offer` replaces it by a new one at the same screen point, and closes caused
+by the replacement or `dismiss` are no answer. `SessionPopupStep` answers in `onChosen` itself, not in a final step,
+which would run after the close had answered *Cancel*. The manager re-checks `disposing` after each wait. A restart never asks and uses `ResumePolicy.CONTINUE`.
+
+The other consumers resolve on their own, off the EDT: `FormChecks` (the Docker-in-Docker hint, debounced) and
+`ProfileSources` (Network and Libraries windows, fresh on every load, with the sandbox's environment).
 
 ## Sandbox session
 
@@ -109,6 +144,22 @@ status, which can be missed between two polls.
   checks EXITED**, then runs the second half of a restart (`restartExited`). Leaving it EXITED during the spawn would
   break two things: a Close in EXITED goes straight to CLOSED without `closeRequested`, so the spawned process would
   revive a closed tab; and a second Restart would spawn a second `hole start` and orphan one of them.
+- **Session tracking.** Every attempt (start, duplicate-ID retry, restart) of a tracked launch gets its own
+  `SessionHookFolder` (`~/.hole/idea-session/<instance ID>`, mounted `:rw` next to the paste folder; modes set
+  explicitly because Hole mirrors the UID on Linux only), with the agent's hook arguments and, when resuming, the
+  resume arguments after the user's agent arguments. The resume ID is decided **at the spawn** (`ResumeDecision`),
+  not when the restart is requested, because `restartInBackground` builds the next launch while the old process still
+  runs. `processExited` reads the exited attempt's last hook event (falling back to the session it resumed, because
+  Codex reports a resumed session only with the first prompt) and only then deletes the folder; the relaunch of an
+  EXITED tab uses that value long after the folder is gone. An attempt that resumed and ended EXITED by itself before its hook reported
+  anything marks `resumeFailed`, so the next restart starts a new session; exits the plugin caused (close, restart, SIGINT) and the
+  duplicate-ID retry never count. The events file is writable by the sandbox: only its last 64 KiB are read, and only
+  a UUID reaches the agent's arguments, and only when its transcript is a conversation of this project.
+- **Staged pill changes** belong to the tab (`SandboxTabPanel`, an immutable `StagedChanges`), not to the session:
+  they are UI intent for the next start. Every restart from the tab passes `staged.apply(config)` to
+  `SandboxSessionManager.restart`. The staging is not cleared there, because the restart completes later off the EDT
+  and may be refused (`false`) or retried after an environment failure; instead `reconnect()` (a new process was
+  installed) drops the entries the new `launch().config()` already has.
 - **Thread safety.** `SandboxSession` is thread-safe; its listeners are called on whichever thread caused the change
   (process reaper, poller, terminal emulator) and must switch to the EDT themselves.
 
@@ -219,13 +270,18 @@ newer Hole does not break the plugin.
 
 | What | Where | Service |
 |------|-------|---------|
-| Plugin settings (path of `hole`) | `options/hole.xml` in the IDE configuration, not roamed by Settings Sync (machine-specific) | `HolePluginSettings` |
+| Plugin settings (path of `hole`, session tracking consent per agent — `null` until asked —, the dismissed older-Hole notice) | `options/hole.xml` in the IDE configuration, not roamed by Settings Sync (machine-specific) | `HolePluginSettings` |
+| Recent external folders of the location popup | `options/hole.xml` as well (component `HoleRecentExternalFolders`), not roamed | `RecentExternalFolders` |
 | Favourites of *All projects* | `options/holeFavourites.xml` in the IDE configuration | `GlobalFavouritesService` |
 | Favourites of *This project* | `.idea/hole.xml`, shareable through version control | `ProjectFavouritesService` |
 
 Persisted beans (`FavouriteBean`, `FavouritesState`) are mutable with no-arg constructors, as the XML serializer
-requires, and convert to and from the immutable `model` records. A favourite has no project path (`Favourite`
-normalises its config to `.`); the `projectPath` option written by older versions is ignored on load. Saving
+requires, and convert to and from the immutable `model` records. A favourite's config always holds `.` (`Favourite`
+normalises it); its optional own project path is the separate component `Favourite.projectPath`, stored as
+`fixedProjectPath`. The `projectPath` option written by versions before 2026-10-28 is ignored on load and must never
+be reused (see the [ADR](../adr/2026-12-01-favourite-may-store-a-project-path.md)). `RecentExternalFolders` replaces
+its state list on every change instead of mutating it, because the popup reads it on a pooled thread while the
+platform serialises the state on its own. Saving
 favourites publishes `FavouritesListener` on the application message bus, because favourites of *All projects* change
 the empty state of every open project.
 
@@ -247,17 +303,20 @@ The UI is split into a Swing-free model and a thin Swing part, so the logic is t
 | Model (tested without UI) | Swing part |
 |---------------------------|------------|
 | `SandboxSession`, `SessionState` | `SandboxTabPanel` |
-| `HeaderModel` | `SandboxHeaderPanel` |
+| `HeaderModel`, `StagedChanges` | `SandboxHeaderPanel`, `SandboxTabPanel` |
 | `EmptyStateModel` | `HoleEmptyState` |
 | `SessionPresentation` (tab texts) | `HoleToolWindowView` |
 | `SandboxFormValidator`, `FormChecks` | `SandboxForm` |
-| `StartLocations` | `FavouriteStarter` |
+| `StartLocations`, `FavouriteStarter.storedStartPath`, `RecentExternalFolders` list logic | `FavouriteStarter` |
 | `SettingsFileResolver` (question as a callback) | `SettingsFileOpener`, `SettingsFileLinks` |
 | `BlockedSuggestions` | `NetworkDialog`, `EntryInputDialog` |
 | `SettingsEntries` (settings JSON edit) | `SettingsEntrySaver` (IDE document) |
 | `SettingsLibraries` (settings JSON edit, Hole's merge per literal key) | `LibraryFiles`, `ui/settings/SettingsDocuments` (IDE document) |
 | `LibraryTableModel` rows, `LibrariesDialog.removeQuestion` / `hint` | `LibrariesDialog`, `LibraryInputDialog` |
+| `SessionTrackingConsent` (when to ask, texts), `AgentSessionListModel` (rows), `SessionPopupStep` (items, answer) | `SessionTrackingConsentDialog`, `SessionPopupQuestion`, `HoleSettingsConfigurable` |
 
 `SessionServices` bundles what a session needs from outside (pty runner, signaller, metadata source, ID generator,
-clock, paste folders, clipboard sink), so tests pass the real implementations running against the fake `hole` script. See
+clock, paste folders, clipboard sink, session hook folders), so tests pass the real implementations running against
+the fake `hole` script. `TrackingServices` bundles the manager's resolver, the stored consent and the two dialog seams,
+so manager tests script the user's answers. See
 [development](development.md#tests).

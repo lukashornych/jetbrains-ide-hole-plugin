@@ -1,11 +1,14 @@
 package io.github.lukashornych.hole.idea.ui;
 
+import io.github.lukashornych.hole.idea.git.Worktree;
+import io.github.lukashornych.hole.idea.git.WorktreeLister;
 import io.github.lukashornych.hole.idea.hole.HoleListParser;
 import io.github.lukashornych.hole.idea.model.InstanceInfo;
 import io.github.lukashornych.hole.idea.session.SandboxSession;
 import io.github.lukashornych.hole.idea.session.SessionState;
 import org.junit.jupiter.api.Test;
 
+import java.nio.file.Path;
 import java.time.Instant;
 import java.util.List;
 
@@ -43,7 +46,7 @@ class HeaderModelTest {
         assertEquals("global(~/.hole/settings.json)+project", model.settingsTooltip());
         assertTrue(model.globalUsed());
         assertTrue(model.projectUsed());
-        assertEquals("acme-cms (main)", model.project(), "the main repository shows only its folder name");
+        assertEquals("main", model.project(), "the main worktree shows only its checkout kind");
         assertEquals("/work/acme-cms", model.projectPath());
         assertFalse(model.debug());
     }
@@ -68,10 +71,41 @@ class HeaderModelTest {
     }
 
     @Test
+    void checkoutIsExternalWhenTheRepositoryIsNotTheIdeProjects() {
+        final List<Worktree> app = WorktreeLister.parse("""
+            worktree /work/app
+            HEAD abc
+            branch refs/heads/main
+
+            worktree /work/app-worktrees/fix
+            HEAD def
+            branch refs/heads/fix
+            """);
+        final Path ideRoot = Path.of("/work/app");
+        assertEquals(HeaderModel.Checkout.MAIN, HeaderModel.Checkout.of(app, Path.of("/work/app"), ideRoot));
+        assertEquals(HeaderModel.Checkout.MAIN, HeaderModel.Checkout.of(app, Path.of("/work/app/module"), ideRoot));
+        assertEquals(HeaderModel.Checkout.WORKTREE, HeaderModel.Checkout.of(app, Path.of("/work/app-worktrees/fix"), ideRoot));
+        assertEquals(HeaderModel.Checkout.MAIN, HeaderModel.Checkout.of(app, Path.of("/work/app"), Path.of("/work/app-worktrees/fix")),
+            "the IDE opened in a linked worktree of the same repository");
+        assertEquals(HeaderModel.Checkout.MAIN, HeaderModel.Checkout.of(app, Path.of("/work/app"), Path.of("/work/app/sub")),
+            "the IDE project is a sub-directory of the repository");
+
+        final Path otherIdeRoot = Path.of("/work/other");
+        assertEquals(HeaderModel.Checkout.EXTERNAL, HeaderModel.Checkout.of(app, Path.of("/work/app"), otherIdeRoot),
+            "the main worktree of a repository other than the IDE project's is not `main`");
+        assertEquals(HeaderModel.Checkout.EXTERNAL_WORKTREE, HeaderModel.Checkout.of(app, Path.of("/work/app-worktrees/fix"), otherIdeRoot));
+        assertEquals(HeaderModel.Checkout.EXTERNAL, HeaderModel.Checkout.of(app, Path.of("/work/app"), Path.of("/work")),
+            "an IDE project containing the repository is not that repository");
+    }
+
+    @Test
     void projectLabel() {
-        assertEquals("app (main)", HeaderModel.projectLabel("/home/user/app", HeaderModel.Checkout.MAIN));
+        assertEquals("main", HeaderModel.projectLabel("/home/user/app", HeaderModel.Checkout.MAIN));
         assertEquals("app-worktrees/fix (worktree)", HeaderModel.projectLabel("/home/user/app-worktrees/fix", HeaderModel.Checkout.WORKTREE));
         assertEquals("app", HeaderModel.projectLabel("/home/user/app", HeaderModel.Checkout.NONE), "not a git repository, or not known yet");
+        assertEquals("user/app (external)", HeaderModel.projectLabel("/home/user/app", HeaderModel.Checkout.EXTERNAL));
+        assertEquals("other-worktrees/fix (external worktree)",
+            HeaderModel.projectLabel("/home/user/other-worktrees/fix", HeaderModel.Checkout.EXTERNAL_WORKTREE));
         assertEquals("app (worktree)", HeaderModel.projectLabel("/app", HeaderModel.Checkout.WORKTREE), "no parent folder name under the root");
         assertEquals("/ (worktree)", HeaderModel.projectLabel("/", HeaderModel.Checkout.WORKTREE));
         assertEquals("", HeaderModel.projectLabel("", HeaderModel.Checkout.WORKTREE));
@@ -143,6 +177,58 @@ class HeaderModelTest {
             assertFalse(model.network(), other.toString());
             assertFalse(model.libraries(), other.toString());
         }
+    }
+
+    @Test
+    void stagedDockerShowsTheTargetWithMarker() {
+        // INFO runs with Docker-in-Docker on
+        final StagedChanges staged = StagedChanges.none().toggleDocker(true);
+        final HeaderModel model = HeaderModel.of(snapshot(SessionState.RUNNING, INFO, null, null), false, HeaderModel.Checkout.NONE, NOW, staged);
+        assertFalse(model.docker(), "the pill shows the staged target");
+        assertTrue(model.dockerStaged());
+        assertFalse(model.unrestrictedStaged());
+        assertTrue(model.dockerToggle(), "a second click undoes it");
+        final HeaderModel network = HeaderModel.of(snapshot(SessionState.RUNNING, INFO, null, null), false, HeaderModel.Checkout.NONE, NOW,
+            StagedChanges.none().toggleUnrestricted(false));
+        assertTrue(network.unrestricted());
+        assertTrue(network.unrestrictedStaged());
+        assertTrue(network.docker());
+        assertFalse(network.dockerStaged());
+    }
+
+    @Test
+    void pillTooltips() {
+        assertEquals("Click to turn Docker-in-Docker on (applies on restart)", HeaderModel.pillTooltip("Docker-in-Docker", false, false, true));
+        assertEquals("Not applied: the sandbox runs with Docker-in-Docker off. Apply restarts it with Docker-in-Docker on. "
+            + "Click again to undo.", HeaderModel.pillTooltip("Docker-in-Docker", true, true, true));
+        assertEquals("Not applied: the sandbox runs with unrestricted network on. Apply restarts it with unrestricted network off.",
+            HeaderModel.pillTooltip("unrestricted network", false, true, false), "EXITED: a plain label");
+        assertNull(HeaderModel.pillTooltip("unrestricted network", false, false, false));
+    }
+
+    @Test
+    void applyOnlyWithStagingWhileRunningOrExited() {
+        final StagedChanges staged = new StagedChanges(false, null);
+        assertTrue(HeaderModel.of(snapshot(SessionState.RUNNING, INFO, null, null), false, HeaderModel.Checkout.NONE, NOW, staged).apply());
+        final HeaderModel exited = HeaderModel.of(snapshot(SessionState.EXITED, INFO, 1, null), false, HeaderModel.Checkout.NONE, NOW, staged);
+        assertTrue(exited.apply(), "the staging survives an exit");
+        assertTrue(exited.dockerStaged(), "the plain label keeps showing the staged target");
+        assertTrue(HeaderModel.of(snapshot(SessionState.EXITED, null, 1, null), false, HeaderModel.Checkout.NONE, NOW, staged).apply(),
+            "EXITED regardless of metadata");
+        assertFalse(HeaderModel.of(snapshot(SessionState.RUNNING, INFO, null, null), false, HeaderModel.Checkout.NONE, NOW).apply(),
+            "nothing staged");
+        for (SandboxSession.Snapshot other : List.of(
+            snapshot(SessionState.STARTING, null, null, null),
+            snapshot(SessionState.RUNNING, null, null, null),
+            snapshot(SessionState.STOPPING, INFO, null, NOW),
+            restarting(NOW),
+            snapshot(SessionState.CLOSED, INFO, 0, null)
+        )) {
+            assertFalse(HeaderModel.of(other, false, HeaderModel.Checkout.NONE, NOW, staged).apply(), other.toString());
+        }
+        final HeaderModel restartingModel = HeaderModel.of(restarting(NOW), false, HeaderModel.Checkout.NONE, NOW, staged);
+        assertFalse(restartingModel.docker(), "while restarting the pill keeps showing the staged target");
+        assertTrue(restartingModel.dockerStaged());
     }
 
     @Test

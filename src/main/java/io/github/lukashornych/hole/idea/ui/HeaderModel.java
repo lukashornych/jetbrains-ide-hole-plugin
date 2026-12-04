@@ -1,5 +1,7 @@
 package io.github.lukashornych.hole.idea.ui;
 
+import io.github.lukashornych.hole.idea.git.Worktree;
+import io.github.lukashornych.hole.idea.git.WorktreeLister;
 import io.github.lukashornych.hole.idea.model.InstanceInfo;
 import io.github.lukashornych.hole.idea.session.SandboxSession;
 import io.github.lukashornych.hole.idea.session.SessionPresentation;
@@ -10,6 +12,7 @@ import org.jetbrains.annotations.Nullable;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.List;
 
 /**
  * What the sandbox header shows, derived from a session snapshot without Swing so it can be tested.
@@ -18,15 +21,19 @@ import java.time.Instant;
  * @param debug           show the Debug Shell pill
  * @param pending         metadata has not arrived yet: show skeleton placeholders
  * @param metadata        metadata fields are known
- * @param docker          Docker-in-Docker sidecar enabled
- * @param dockerToggle    the Docker pill restarts the sandbox with Docker-in-Docker toggled (only while RUNNING)
- * @param unrestricted    started with unrestricted network (`-u`, `flags.unrestricted` of `hole list`)
- * @param networkToggle   the Network pill restarts the sandbox with unrestricted network toggled (only while RUNNING)
+ * @param docker          Docker-in-Docker sidecar shown: the staged value, otherwise Hole's
+ * @param dockerStaged    {@code docker} is staged for the next restart and differs from what the sandbox runs with
+ * @param dockerToggle    the Docker pill stages Docker-in-Docker toggled (only while RUNNING)
+ * @param unrestricted    unrestricted network shown: the staged value, otherwise the start flag Hole reports (`-u`,
+ *                        `flags.unrestricted` of `hole list`)
+ * @param unrestrictedStaged {@code unrestricted} is staged for the next restart
+ * @param networkToggle   the Network pill stages unrestricted network toggled (only while RUNNING)
  * @param globalUsed      the sandbox uses a global settings file (a `global(<path>)` label)
  * @param projectUsed     the sandbox uses a project settings file (a `project` or `project(<path>)` label)
  * @param settingsTooltip settings labels as in `hole list`, e.g. `global(~/.hole/settings.json)+project`
- * @param project         project folder name with the git checkout kind, e.g. `app (main)`; a linked worktree with its
- *                        parent folder, e.g. `app-worktrees/fix (worktree)`
+ * @param project         `main` for the main worktree of the IDE project's repository; any other checkout as its
+ *                        parent and project folder with the checkout kind, e.g. `app-worktrees/fix (worktree)`,
+ *                        `tools/lib (external)`; outside git the project folder name
  * @param projectPath     absolute project path (tooltip)
  * @param stopping        "Stopping for N s" or "Restarting for N s", {@code null} when not stopping
  * @param forceStop       offer Force Stop
@@ -35,6 +42,7 @@ import java.time.Instant;
  * @param network         offer the Network window (only while RUNNING)
  * @param libraries       offer the Libraries window (only while RUNNING)
  * @param exited          "Exited with code N", {@code null} unless EXITED
+ * @param apply           offer Apply: changes are staged and the sandbox runs (with metadata) or has exited
  */
 public record HeaderModel(
     @NotNull String instanceId,
@@ -42,8 +50,10 @@ public record HeaderModel(
     boolean pending,
     boolean metadata,
     boolean docker,
+    boolean dockerStaged,
     boolean dockerToggle,
     boolean unrestricted,
+    boolean unrestrictedStaged,
     boolean networkToggle,
     boolean globalUsed,
     boolean projectUsed,
@@ -56,7 +66,8 @@ public record HeaderModel(
     boolean restart,
     boolean network,
     boolean libraries,
-    @Nullable String exited
+    @Nullable String exited,
+    boolean apply
 ) {
 
     /** Shown when Hole reported no settings files. */
@@ -67,15 +78,27 @@ public record HeaderModel(
     private static final String PROJECT_LABEL = "project";
 
     /**
+     * Builds the model without staged changes.
+     */
+    @NotNull
+    public static HeaderModel of(@NotNull SandboxSession.Snapshot snapshot, boolean debug, @NotNull Checkout checkout, @NotNull Instant now) {
+        return of(snapshot, debug, checkout, now, StagedChanges.none());
+    }
+
+    /**
      * Builds the model.
      *
      * @param snapshot session state
      * @param debug    the session runs a debug shell
      * @param checkout the git checkout the project directory lies in
      * @param now      current time (stopping timer)
+     * @param staged   pill changes waiting for the next restart of the tab
      */
     @NotNull
-    public static HeaderModel of(@NotNull SandboxSession.Snapshot snapshot, boolean debug, @NotNull Checkout checkout, @NotNull Instant now) {
+    static HeaderModel of(
+        @NotNull SandboxSession.Snapshot snapshot, boolean debug, @NotNull Checkout checkout, @NotNull Instant now,
+        @NotNull StagedChanges staged
+    ) {
         final InstanceInfo info = snapshot.info();
         final boolean alive = snapshot.state().isAlive();
         final boolean running = snapshot.state() == SessionState.RUNNING;
@@ -90,14 +113,18 @@ public record HeaderModel(
         final String exited = exitedState
             ? "Exited with code " + snapshot.exitCode()
             : null;
+        final boolean runningDocker = info != null && info.docker();
+        final boolean runningUnrestricted = info != null && info.flags().unrestricted();
         return new HeaderModel(
             snapshot.instanceId(),
             debug,
             info == null && alive,
             info != null,
-            info != null && info.docker(),
+            info != null && staged.effectiveDocker(runningDocker),
+            info != null && staged.effectiveDocker(runningDocker) != runningDocker,
             running && info != null,
-            info != null && info.flags().unrestricted(),
+            info != null && staged.effectiveUnrestricted(runningUnrestricted),
+            info != null && staged.effectiveUnrestricted(runningUnrestricted) != runningUnrestricted,
             running && info != null,
             info != null && info.settings().stream().anyMatch(label -> label.startsWith(GLOBAL_LABEL + "(")),
             info != null && info.settings().stream().anyMatch(
@@ -111,29 +138,58 @@ public record HeaderModel(
             running || exitedState,
             running,
             running,
-            exited
+            exited,
+            !staged.isEmpty() && (running && info != null || exitedState)
         );
     }
 
     /**
-     * Returns the project folder name, for a linked worktree prefixed with its parent folder, which usually tells the
-     * repository apart, followed by the checkout kind (e.g. `app-worktrees/fix (worktree)`).
+     * Returns the tooltip of a Network or Docker pill, {@code null} for a plain label.
+     *
+     * @param option    the option the pill shows, e.g. `Docker-in-Docker`
+     * @param shown     the value the pill shows (the staged target when staged)
+     * @param staged    the value is staged and not applied yet
+     * @param clickable a click stages the toggled value
+     */
+    @Nullable
+    static String pillTooltip(@NotNull String option, boolean shown, boolean staged, boolean clickable) {
+        if (staged) {
+            final String text = "Not applied: the sandbox runs with " + option + " " + onOff(!shown) + ". Apply restarts it with "
+                + option + " " + onOff(shown) + ".";
+            return clickable ? text + " Click again to undo." : text;
+        }
+        return clickable ? "Click to turn " + option + " " + onOff(!shown) + " (applies on restart)" : null;
+    }
+
+    @NotNull
+    private static String onOff(boolean value) {
+        return value ? "on" : "off";
+    }
+
+    /**
+     * Returns `main` for the main worktree of the IDE project's repository; for any other checkout the project folder
+     * prefixed with its parent folder, which usually tells the repository apart, followed by the checkout kind (e.g.
+     * `app-worktrees/fix (worktree)`); outside git the project folder name.
      */
     @NotNull
     static String projectLabel(@NotNull String projectPath, @NotNull Checkout checkout) {
         if (projectPath.isEmpty()) {
             return "";
         }
+        if (checkout == Checkout.MAIN) {
+            return "main";
+        }
         final Path path = Path.of(projectPath);
         final String folder = SessionPresentation.projectFolder(path);
         final Path parent = path.getParent();
-        final String label = checkout == Checkout.WORKTREE && parent != null && parent.getFileName() != null
+        final String label = checkout != Checkout.NONE && parent != null && parent.getFileName() != null
             ? parent.getFileName() + "/" + folder
             : folder;
         return switch (checkout) {
-            case NONE -> label;
-            case MAIN -> label + " (main)";
+            case NONE, MAIN -> label;
             case WORKTREE -> label + " (worktree)";
+            case EXTERNAL -> label + " (external)";
+            case EXTERNAL_WORKTREE -> label + " (external worktree)";
         };
     }
 
@@ -143,10 +199,29 @@ public record HeaderModel(
     public enum Checkout {
         /** Not a git repository, git failed, or not known yet. */
         NONE,
-        /** The main worktree of a repository. */
+        /** The main worktree of the IDE project's repository. */
         MAIN,
-        /** A linked worktree. */
-        WORKTREE
+        /** A linked worktree of the IDE project's repository. */
+        WORKTREE,
+        /** The main worktree of another repository. */
+        EXTERNAL,
+        /** A linked worktree of another repository. */
+        EXTERNAL_WORKTREE;
+
+        /**
+         * Decides the checkout of {@code directory} from the worktrees of its repository. The repository is the IDE
+         * project's when the IDE project root lies in one of its worktrees (the IDE may itself be opened in a linked
+         * one). Both paths must be real paths, as git prints them.
+         */
+        @NotNull
+        public static Checkout of(@NotNull List<Worktree> worktrees, @NotNull Path directory, @NotNull Path ideProjectRoot) {
+            final boolean linked = WorktreeLister.isLinked(worktrees, directory);
+            final boolean own = worktrees.stream().anyMatch(worktree -> ideProjectRoot.startsWith(Path.of(worktree.path())));
+            if (own) {
+                return linked ? WORKTREE : MAIN;
+            }
+            return linked ? EXTERNAL_WORKTREE : EXTERNAL;
+        }
     }
 
     @NotNull

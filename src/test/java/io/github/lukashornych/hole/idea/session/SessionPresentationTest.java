@@ -1,7 +1,10 @@
 package io.github.lukashornych.hole.idea.session;
 
 import io.github.lukashornych.hole.idea.model.SandboxConfig;
+import io.github.lukashornych.hole.idea.session.SessionPresentation.RestartChange;
 import org.junit.jupiter.api.Test;
+
+import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -30,53 +33,48 @@ class SessionPresentationTest {
     }
 
     @Test
-    void restartQuestionNamesAgentProjectAndDockerChange() {
+    void restartQuestionWithoutChanges() {
         final SandboxConfig config = SandboxConfig.defaults().withProfile("research");
         assertEquals("Restart 'claude:research' in 'acme-cms'? The agent session ends and a new sandbox starts in this tab.",
-            SessionPresentation.restartQuestion(config, "acme-cms", null, 0));
-        assertEquals("Restart 'claude:research' in 'acme-cms' with Docker-in-Docker enabled? The agent session ends and a new "
-            + "sandbox starts in this tab.", SessionPresentation.restartQuestion(config, "acme-cms", SessionPresentation.RestartChange.DOCKER_ON, 0));
-        assertTrue(SessionPresentation.restartQuestion(config, "acme-cms", SessionPresentation.RestartChange.DOCKER_OFF, 0)
-            .contains("with Docker-in-Docker disabled?"));
+            SessionPresentation.restartQuestion(config, "acme-cms", List.of(), 0));
     }
 
     @Test
-    void restartQuestionNamesNetworkModeChange() {
-        final SandboxConfig config = SandboxConfig.defaults();
-        assertEquals("Restart 'claude' in 'acme-cms' with unrestricted network enabled? The agent session ends and a new "
-            + "sandbox starts in this tab.", SessionPresentation.restartQuestion(config, "acme-cms", SessionPresentation.RestartChange.UNRESTRICTED_ON, 0));
-        assertTrue(SessionPresentation.restartQuestion(config, "acme-cms", SessionPresentation.RestartChange.UNRESTRICTED_OFF, 0)
-            .contains("in 'acme-cms' with unrestricted network disabled?"));
-    }
-
-    @Test
-    void pillTogglesFlipTheirOptionAndKeepTheRest() {
+    void restartQuestionNamesOneChange() {
         final SandboxConfig config = SandboxConfig.defaults().withProfile("research");
-        final SessionPresentation.RestartChange dockerOn = SessionPresentation.RestartChange.toggleDocker(false);
-        assertEquals(SessionPresentation.RestartChange.DOCKER_ON, dockerOn);
-        assertEquals(config.withWithDocker(true), dockerOn.apply(config));
-        final SessionPresentation.RestartChange dockerOff = SessionPresentation.RestartChange.toggleDocker(true);
-        assertEquals(SessionPresentation.RestartChange.DOCKER_OFF, dockerOff);
-        assertEquals(config, dockerOff.apply(config.withWithDocker(true)));
+        assertEquals("Restart 'claude:research' in 'acme-cms' with Docker-in-Docker enabled? The agent session ends and a new "
+            + "sandbox starts in this tab.", SessionPresentation.restartQuestion(config, "acme-cms", List.of(RestartChange.DOCKER_ON), 0));
+        assertEquals("Restart 'claude' in 'acme-cms' with unrestricted network disabled? The agent session ends and a new "
+            + "sandbox starts in this tab.",
+            SessionPresentation.restartQuestion(SandboxConfig.defaults(), "acme-cms", List.of(RestartChange.UNRESTRICTED_OFF), 0));
+    }
 
-        final SessionPresentation.RestartChange unrestrictedOn = SessionPresentation.RestartChange.toggleUnrestricted(false);
-        assertEquals(SessionPresentation.RestartChange.UNRESTRICTED_ON, unrestrictedOn);
-        assertEquals(config.withUnrestrictedNetwork(true), unrestrictedOn.apply(config));
-        final SessionPresentation.RestartChange unrestrictedOff = SessionPresentation.RestartChange.toggleUnrestricted(true);
-        assertEquals(SessionPresentation.RestartChange.UNRESTRICTED_OFF, unrestrictedOff);
-        assertEquals(config.withWithDocker(true), unrestrictedOff.apply(config.withWithDocker(true).withUnrestrictedNetwork(true)),
-            "the other options stay as they were");
+    @Test
+    void restartQuestionNamesTwoChanges() {
+        assertEquals("Restart 'claude' in 'acme-cms' with unrestricted network enabled and Docker-in-Docker disabled? The agent "
+                + "session ends and a new sandbox starts in this tab.",
+            SessionPresentation.restartQuestion(SandboxConfig.defaults(), "acme-cms",
+                List.of(RestartChange.UNRESTRICTED_ON, RestartChange.DOCKER_OFF), 0));
+    }
+
+    @Test
+    void restartQuestionWithSessionTrackingSaysTheAgentContinues() {
+        assertEquals("Restart 'claude' in 'my-project'? The sandbox restarts and the agent continues its current session "
+            + "when it can.", SessionPresentation.restartQuestion(SandboxConfig.defaults(), "my-project", List.of(), 0, true));
+        assertTrue(SessionPresentation.restartQuestion(SandboxConfig.defaults(), "my-project", List.of(RestartChange.DOCKER_ON), 2, true)
+            .equals("Restart 'claude' in 'my-project' with Docker-in-Docker enabled? The sandbox restarts and the agent continues "
+                + "its current session when it can. 2 network entries added with 'hole modify' will be lost."));
     }
 
     @Test
     void restartQuestionWarnsAboutRuntimeNetworkEntries() {
         final SandboxConfig config = SandboxConfig.defaults();
-        assertTrue(SessionPresentation.restartQuestion(config, "acme-cms", null, 3)
+        assertTrue(SessionPresentation.restartQuestion(config, "acme-cms", List.of(), 3)
             .endsWith("in this tab. 3 network entries added with 'hole modify' will be lost."));
-        assertTrue(SessionPresentation.restartQuestion(config, "acme-cms", SessionPresentation.RestartChange.DOCKER_ON, 1)
-            .endsWith(" 1 network entry added with 'hole modify' will be lost."), "also for the Docker toggle");
-        assertTrue(SessionPresentation.restartQuestion(config, "acme-cms", SessionPresentation.RestartChange.UNRESTRICTED_OFF, 2)
-            .endsWith(" 2 network entries added with 'hole modify' will be lost."), "also for the network toggle");
+        assertTrue(SessionPresentation.restartQuestion(config, "acme-cms", List.of(RestartChange.DOCKER_ON), 1)
+            .endsWith(" 1 network entry added with 'hole modify' will be lost."), "also with a change");
+        assertTrue(SessionPresentation.restartQuestion(config, "acme-cms", List.of(RestartChange.UNRESTRICTED_OFF, RestartChange.DOCKER_ON), 2)
+            .endsWith(" 2 network entries added with 'hole modify' will be lost."), "also with two changes");
     }
 
     @Test

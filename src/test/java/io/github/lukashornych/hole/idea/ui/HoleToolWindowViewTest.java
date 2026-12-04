@@ -107,6 +107,11 @@ public class HoleToolWindowViewTest extends BasePlatformTestCase {
                 public void restartFailed(@NotNull String reason) {
                     fail("restart failed: " + reason);
                 }
+
+                @Override
+                public void resolveFailed(@NotNull String agentSpec, @NotNull String project, @NotNull String message, boolean restart) {
+                    fail("resolve failed: " + message);
+                }
             }
         );
         this.contentManager = ContentFactory.getInstance().createContentManager(true, getProject());

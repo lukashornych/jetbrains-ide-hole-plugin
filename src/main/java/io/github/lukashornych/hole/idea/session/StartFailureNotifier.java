@@ -36,4 +36,15 @@ public interface StartFailureNotifier {
      * @param reason message of the failure, without the command line
      */
     void restartFailed(@NotNull String reason);
+
+    /**
+     * `hole settings resolve` refused the settings of a start or restart, so nothing was started (a restart left the
+     * running sandbox alone).
+     *
+     * @param agentSpec the agent spec
+     * @param project   the project folder name
+     * @param message   Hole's message; may quote a settings value, so it is shown and never logged
+     * @param restart   it was a restart
+     */
+    void resolveFailed(@NotNull String agentSpec, @NotNull String project, @NotNull String message, boolean restart);
 }

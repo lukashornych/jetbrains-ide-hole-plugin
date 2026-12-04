@@ -49,6 +49,30 @@ class HoleVersionTest {
         assertEquals(Optional.empty(), HoleVersion.parse(output));
     }
 
+    @Test
+    void resolveNeedsTwoEightOrADevelopmentBuild() {
+        assertFalse(HoleVersion.parse("hole 2.6.0").orElseThrow().supportsResolve());
+        assertFalse(HoleVersion.parse("hole 2.7.9").orElseThrow().supportsResolve());
+        assertFalse(HoleVersion.parse("hole 2.7.10 (go install)").orElseThrow().supportsResolve());
+        assertTrue(HoleVersion.parse("hole 2.8.0").orElseThrow().supportsResolve());
+        assertTrue(HoleVersion.parse("hole 2.8.1-rc1").orElseThrow().supportsResolve());
+        assertTrue(HoleVersion.parse("hole 2.10.0").orElseThrow().supportsResolve());
+        assertTrue(HoleVersion.parse("hole 3.0.0").orElseThrow().supportsResolve());
+        assertTrue(HoleVersion.parse("hole development (abc1234)").orElseThrow().supportsResolve());
+    }
+
+    @Test
+    void capabilitySupportsResolveOnlyWhenSupportedWithAKnownVersion() {
+        final HoleVersion recent = HoleVersion.RESOLVE;
+        final HoleVersion old = HoleVersion.MINIMUM;
+        assertTrue(new HoleCapability(HoleCapability.Status.SUPPORTED, null, "", recent).supportsResolve());
+        assertFalse(new HoleCapability(HoleCapability.Status.SUPPORTED, null, "", old).supportsResolve());
+        assertFalse(new HoleCapability(HoleCapability.Status.SUPPORTED, null, "").supportsResolve());
+        assertFalse(new HoleCapability(HoleCapability.Status.UNAVAILABLE, null, "").supportsResolve());
+        assertFalse(new HoleCapability(HoleCapability.Status.NOT_FOUND, null, "").supportsResolve());
+        assertFalse(new HoleCapability(HoleCapability.Status.UNSUPPORTED, null, "", recent).supportsResolve());
+    }
+
     private static void assertVersion(String output, String version, boolean supported) {
         final Optional<HoleVersion> parsed = HoleVersion.parse(output);
         assertTrue(parsed.isPresent(), output);

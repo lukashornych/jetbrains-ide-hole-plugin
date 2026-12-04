@@ -31,9 +31,11 @@ Recommended for anyone (human or AI agent) new to the codebase:
 
 ```
 src/main/java/io/github/lukashornych/hole/idea/
-  hole/                     Hole CLI clients, command builder, version probe, metadata poller
+  agent/                    session tracking of Claude Code and Codex: agent folders, session readers
+  hole/                     Hole CLI clients, command builder, version probe, Hole's path rules, metadata poller
   process/                  plain CLI runner, executable lookup on the user's shell PATH
-  session/                  sandbox lifecycle: pty process, signals, terminal connector, image paste folders
+  session/                  sandbox lifecycle: pty process, signals, terminal connector, image paste and
+                            session hook folders
   storage/                  persisted plugin settings and favourites (application and project level)
   ui/                       tool window, sandbox tabs, dialogs, settings page
   ui/network/               the runtime network window (`hole modify`)
@@ -43,7 +45,8 @@ src/main/java/io/github/lukashornych/hole/idea/
 src/main/resources/         plugin.xml, icons (each with a `_dark` variant)
 src/test/java/              tests, mirroring the main packages; helpers in `testutil/`
 src/test/resources/
-  fake-hole/hole            shell script that mimics Hole 2.6.0 (see development.md)
+  fake-hole/hole            shell script that mimics Hole 2.6.0 and 2.8.0's `settings resolve` (see development.md)
+  agent-sessions/           synthetic Claude Code transcripts and Codex rollouts
   hole-list/, hole-modify/  JSON samples of Hole's machine-readable output
 documentation/developer/    this documentation
 documentation/user/assets/  screenshots used by the README

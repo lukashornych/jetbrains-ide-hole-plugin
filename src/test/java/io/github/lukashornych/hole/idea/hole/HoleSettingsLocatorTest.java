@@ -53,7 +53,8 @@ class HoleSettingsLocatorTest {
             {"profiles": {"review": {}, "research": {}, "Bad Name": {}}, "agents": {"aider": {}}}
             """);
         assertEquals(List.of("docker", "research", "review"), this.locator.profileNames(List.of(global, project)));
-        assertEquals(List.of("claude", "gemini", "codex", "aider", "my-agent"), this.locator.agentNames(List.of(global, project)));
+        // the keys of `agents` only configure arguments: they are no source of agent names
+        assertEquals(HoleSettingsLocator.BUILTIN_AGENTS, this.locator.agentNames(List.of(global, project)));
     }
 
     @Test

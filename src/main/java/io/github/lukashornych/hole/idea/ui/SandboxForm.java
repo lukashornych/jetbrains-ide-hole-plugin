@@ -25,7 +25,9 @@ import com.intellij.util.ui.JBUI;
 import com.intellij.util.ui.UIUtil;
 import io.github.lukashornych.hole.idea.hole.HoleCommandBuilder;
 import io.github.lukashornych.hole.idea.hole.HoleExecutable;
+import io.github.lukashornych.hole.idea.hole.HoleCapability;
 import io.github.lukashornych.hole.idea.hole.HoleSettingsClient;
+import io.github.lukashornych.hole.idea.hole.HoleSettingsResolveClient;
 import io.github.lukashornych.hole.idea.hole.HoleSettingsLocator;
 import io.github.lukashornych.hole.idea.model.Library;
 import io.github.lukashornych.hole.idea.model.SandboxConfig;
@@ -53,9 +55,9 @@ import java.util.Map;
 import java.util.function.Supplier;
 
 /**
- * The sandbox form shared by <i>New Sandbox</i> and <i>Edit Favourites</i>: agent, profile, project path (New Sandbox
- * only; a favourite chooses it at start), settings links, sandbox options, libraries, agent arguments and the live
- * command preview for Start and Debug.
+ * The sandbox form shared by <i>New Sandbox</i> and <i>Edit Favourites</i>: agent, profile, project path (required in
+ * New Sandbox; optional for a favourite, which otherwise chooses it at every start), settings links, sandbox options,
+ * libraries, agent arguments and the live command preview for Start and Debug.
  *
  * <p>Everything that touches the file system (settings links, agent/profile suggestions, path and library checks)
  * runs debounced on a pooled thread; the results are applied on the EDT and feed {@link #validate()}.</p>
@@ -68,7 +70,8 @@ final class SandboxForm implements Disposable {
 
     private final Project project;
     private final Path projectRoot;
-    private final boolean projectPathEditable;
+    private final PathMode pathMode;
+    private final JBLabel pathHint;
     private final Runnable onChange;
     private final Supplier<Map<String, String>> environment = CliRunner.SHELL_ENVIRONMENT;
     private final HoleSettingsLocator locator = new HoleSettingsLocator(this.environment);
@@ -78,7 +81,13 @@ final class SandboxForm implements Disposable {
     private final ComboBox<String> profile = new ComboBox<>(new DefaultComboBoxModel<>(new String[]{""}));
     private final ProjectPathCombo path;
     private final SettingsFileLinks links;
-    private final JBCheckBox withDocker = option("Docker-in-Docker sidecar", "--with-docker");
+    private static final String DOCKER_LABEL = "Docker-in-Docker sidecar";
+    private static final String DOCKER_FLAG = "--with-docker";
+    /** The hint of the Docker-in-Docker checkbox while the settings turn it on. */
+    static final String DOCKER_BY_SETTINGS_HINT = "enabled by the settings";
+    /** The note the command preview adds then. */
+    static final String DOCKER_BY_SETTINGS_NOTE = "(Docker-in-Docker enabled by the settings)";
+    private final JBCheckBox withDocker = option(DOCKER_LABEL, DOCKER_FLAG);
     private final JBCheckBox unrestricted = option("Unrestricted network", "-u");
     private final JBCheckBox trustProject = option("Trust project settings", "--trust-project");
     private final JBCheckBox dumpNetwork = option("Log network access on exit", "-n");
@@ -93,6 +102,10 @@ final class SandboxForm implements Disposable {
     private final JPanel panel;
 
     private FormChecks checks;
+    /** The settings turn Docker-in-Docker on: the checkbox shows it checked and fixed. */
+    private boolean dockerForced;
+    /** The user's own Docker-in-Docker value while {@link #dockerForced}; the config keeps it. */
+    private boolean dockerUserValue;
     private long checkSequence;
     private String previewInstanceId = "xxxxxx";
     private String executable = HOLE;
@@ -105,22 +118,31 @@ final class SandboxForm implements Disposable {
 
     /**
      * @param project     current project
-     * @param projectRoot         IDE project root, against which relative paths are checked
-     * @param projectPathEditable shows the project path; without it the configuration always has `.`
-     * @param parent              disposes the form
+     * @param projectRoot IDE project root, against which relative paths are checked
+     * @param pathMode    whether the project path may be left empty
+     * @param parent      disposes the form
      * @param onChange            called on the EDT after every change of a value or of the background checks
      */
     SandboxForm(
-        @NotNull Project project, @NotNull Path projectRoot, boolean projectPathEditable, @NotNull Disposable parent,
+        @NotNull Project project, @NotNull Path projectRoot, @NotNull PathMode pathMode, @NotNull Disposable parent,
         @NotNull Runnable onChange
     ) {
         this.project = project;
         this.projectRoot = projectRoot;
-        this.projectPathEditable = projectPathEditable;
+        this.pathMode = pathMode;
         this.onChange = onChange;
         Disposer.register(parent, this);
         this.checkAlarm = new Alarm(Alarm.ThreadToUse.POOLED_THREAD, this);
         this.path = new ProjectPathCombo(project, projectRoot);
+        this.pathHint = hint(pathMode == PathMode.REQUIRED
+            ? "<html><code>.</code> is the IDE project root. Type any absolute path, or pick a git worktree.</html>"
+            : "");
+        if (pathMode == PathMode.OPTIONAL) {
+            this.path.editor().putClientProperty("JTextField.placeholderText", "Choose at start");
+            if (this.path.editor() instanceof JBTextField field) {
+                field.getEmptyText().setText("Choose at start");
+            }
+        }
         this.links = new SettingsFileLinks(project);
 
         this.agent.setEditable(true);
@@ -160,14 +182,11 @@ final class SandboxForm implements Disposable {
         addPreviewRow(previewPanel, 0, "Start", this.startPreview);
         addPreviewRow(previewPanel, 1, "Debug", this.debugPreview);
 
-        final FormBuilder builder = FormBuilder.createFormBuilder()
+        this.panel = FormBuilder.createFormBuilder()
             .addLabeledComponent("Agent:", this.agent)
-            .addLabeledComponent("Profile:", this.profile);
-        if (projectPathEditable) {
-            builder.addLabeledComponent("Project path:", this.path)
-                .addComponentToRightColumn(hint("<html><code>.</code> is the IDE project root. Type any absolute path, or pick a git worktree.</html>"));
-        }
-        this.panel = builder
+            .addLabeledComponent("Profile:", this.profile)
+            .addLabeledComponent("Project path:", this.path)
+            .addComponentToRightColumn(this.pathHint)
             .addLabeledComponent("Hole settings:", this.links)
             .addComponent(new TitledSeparator("Sandbox"))
             .addComponent(options)
@@ -192,9 +211,7 @@ final class SandboxForm implements Disposable {
         this.path.editor().getDocument().addDocumentListener(documentListener);
         this.agentArgs.getDocument().addDocumentListener(documentListener);
 
-        if (projectPathEditable) {
-            this.path.loadWorktrees(this);
-        }
+        this.path.loadWorktrees(this);
         ApplicationManager.getApplication().executeOnPooledThread(() -> {
             final String located = HoleExecutable.getInstance().locate().map(Path::toString).orElse(HOLE);
             final String shellHome = this.environment.get().get("HOME");
@@ -234,8 +251,14 @@ final class SandboxForm implements Disposable {
         try {
             setText(this.agent, config.agent());
             setText(this.profile, config.profile());
-            this.path.setText(config.projectPath().isBlank() ? SandboxConfig.DEFAULT_PROJECT_PATH : config.projectPath());
-            this.withDocker.setSelected(config.withDocker());
+            this.path.setText(config.projectPath().isBlank() && this.pathMode == PathMode.REQUIRED
+                ? SandboxConfig.DEFAULT_PROJECT_PATH
+                : config.projectPath());
+            if (this.dockerForced) {
+                this.dockerUserValue = config.withDocker();
+            } else {
+                this.withDocker.setSelected(config.withDocker());
+            }
             this.unrestricted.setSelected(config.unrestrictedNetwork());
             this.trustProject.setSelected(config.trustProject());
             this.dumpNetwork.setSelected(config.dumpNetworkAccess());
@@ -254,8 +277,8 @@ final class SandboxForm implements Disposable {
     }
 
     /**
-     * Returns the configuration: values trimmed, `~` in the project path expanded (Hole gets the path without a
-     * shell), `.` when the project path is not editable, blank library rows left out.
+     * Returns the configuration: values trimmed, blank library rows left out; the project path with `~` expanded (Hole
+     * gets the path without a shell), or in {@link PathMode#OPTIONAL} as typed and possibly empty.
      */
     @NotNull
     SandboxConfig getConfig() {
@@ -266,8 +289,8 @@ final class SandboxForm implements Disposable {
         return new SandboxConfig(
             text(this.agent).trim(),
             text(this.profile).trim(),
-            projectPath(this.projectPathEditable, this.path.getText(), this.home),
-            this.withDocker.isSelected(),
+            projectPath(this.pathMode, this.path.getText(), this.home),
+            this.dockerForced ? this.dockerUserValue : this.withDocker.isSelected(),
             this.unrestricted.isSelected(),
             this.trustProject.isSelected(),
             this.dumpNetwork.isSelected(),
@@ -277,6 +300,31 @@ final class SandboxForm implements Disposable {
             libs,
             this.agentArgs.getText()
         );
+    }
+
+    /**
+     * Returns the configuration a start would use: the empty optional project path as `.`, `~` expanded. The command
+     * preview, the settings links and the checks use it.
+     */
+    @NotNull
+    private SandboxConfig effectiveConfig() {
+        final SandboxConfig config = getConfig();
+        return config.withProjectPath(effectiveProjectPath(this.pathMode, config.projectPath(), this.home));
+    }
+
+    /**
+     * Returns the project path exactly as typed (trimmed), e.g. to store it in a favourite without expanding `~`.
+     */
+    @NotNull
+    String typedProjectPath() {
+        return this.path.getText().trim();
+    }
+
+    /**
+     * Replaces the hint below the project path.
+     */
+    void setProjectPathHint(@NotNull String html) {
+        this.pathHint.setText(html);
     }
 
     /**
@@ -292,10 +340,10 @@ final class SandboxForm implements Disposable {
      */
     @NotNull
     List<ValidationInfo> validate() {
-        final SandboxConfig config = getConfig();
+        final SandboxConfig config = effectiveConfig();
         final List<ValidationInfo> result = new ArrayList<>();
         final List<Library> libs = config.libraries();
-        for (SandboxFormValidator.Problem problem : problems(this.projectPathEditable, config, this.checks)) {
+        for (SandboxFormValidator.Problem problem : problems(this.pathMode, this.path.getText(), config, this.checks)) {
             final JComponent component = switch (problem.field()) {
                 case AGENT -> this.agent;
                 case PROFILE -> this.profile;
@@ -310,22 +358,49 @@ final class SandboxForm implements Disposable {
     }
 
     /**
-     * Returns the project path of the configuration: the normalised typed one, or `.` when it is not editable.
+     * Returns the project path of the configuration: the normalised typed one, or in {@link PathMode#OPTIONAL} the
+     * trimmed typed one (stored as typed, may be empty).
      */
     @NotNull
-    static String projectPath(boolean editable, @NotNull String typed, @NotNull String home) {
-        return editable ? SandboxFormValidator.normalizeProjectPath(typed, home) : SandboxConfig.DEFAULT_PROJECT_PATH;
+    static String projectPath(@NotNull PathMode mode, @NotNull String typed, @NotNull String home) {
+        return mode == PathMode.REQUIRED ? SandboxFormValidator.normalizeProjectPath(typed, home) : typed.trim();
     }
 
     /**
-     * Returns the validation problems; project path problems only when the path is editable (the field is not shown
-     * otherwise).
+     * Returns the project path a start would use: `.` for an empty optional path, otherwise the normalised one.
      */
     @NotNull
-    static List<SandboxFormValidator.Problem> problems(boolean editable, @NotNull SandboxConfig config, @Nullable FormChecks checks) {
-        return SandboxFormValidator.validate(config, checks).stream()
-            .filter(problem -> editable || problem.field() != SandboxFormValidator.Field.PROJECT_PATH)
+    static String effectiveProjectPath(@NotNull PathMode mode, @NotNull String typed, @NotNull String home) {
+        return mode == PathMode.OPTIONAL && typed.isBlank()
+            ? SandboxConfig.DEFAULT_PROJECT_PATH
+            : SandboxFormValidator.normalizeProjectPath(typed, home);
+    }
+
+    /**
+     * Returns the validation problems of the effective configuration; no project path problems for an empty optional
+     * path.
+     *
+     * @param typed     the project path as typed
+     * @param effective the configuration a start would use (see {@link #effectiveProjectPath})
+     */
+    @NotNull
+    static List<SandboxFormValidator.Problem> problems(
+        @NotNull PathMode mode, @NotNull String typed, @NotNull SandboxConfig effective, @Nullable FormChecks checks
+    ) {
+        final boolean skipPath = mode == PathMode.OPTIONAL && typed.isBlank();
+        return SandboxFormValidator.validate(effective, checks).stream()
+            .filter(problem -> !skipPath || problem.field() != SandboxFormValidator.Field.PROJECT_PATH)
             .toList();
+    }
+
+    /**
+     * Whether the project path may be empty.
+     */
+    enum PathMode {
+        /** New Sandbox: a path is needed (`.` when cleared). */
+        REQUIRED,
+        /** Edit Favourites: empty means the location is chosen at every start. */
+        OPTIONAL
     }
 
     @Override
@@ -343,10 +418,12 @@ final class SandboxForm implements Disposable {
     }
 
     private void updatePreview() {
-        final SandboxConfig config = getConfig();
+        final SandboxConfig config = effectiveConfig();
         final String paste = previewPasteDirectory(config);
-        this.startPreview.setText(command(() -> HoleCommandBuilder.start(this.executable, config, this.previewInstanceId, paste)));
-        this.debugPreview.setText(command(() -> HoleCommandBuilder.debug(this.executable, config, this.previewInstanceId, paste)));
+        // the preview stays the user's own command; Docker-in-Docker the settings turn on is only noted
+        final String forced = this.dockerForced && !config.withDocker() ? "  " + DOCKER_BY_SETTINGS_NOTE : "";
+        this.startPreview.setText(command(() -> HoleCommandBuilder.start(this.executable, config, this.previewInstanceId, paste)) + forced);
+        this.debugPreview.setText(command(() -> HoleCommandBuilder.debug(this.executable, config, this.previewInstanceId, paste)) + forced);
         this.startPreview.setCaretPosition(0);
         this.debugPreview.setCaretPosition(0);
     }
@@ -374,7 +451,7 @@ final class SandboxForm implements Disposable {
     }
 
     private void scheduleChecks() {
-        final SandboxConfig config = getConfig();
+        final SandboxConfig config = effectiveConfig();
         final long sequence = ++this.checkSequence;
         this.checkAlarm.cancelAllRequests();
         this.checkAlarm.addRequest(() -> {
@@ -382,7 +459,11 @@ final class SandboxForm implements Disposable {
             final HoleSettingsClient settings = hole.locate()
                 .map(executable -> new HoleSettingsClient(executable.toString(), hole.runner()))
                 .orElse(null);
-            final FormChecks result = FormChecks.run(this.locator, settings, this.projectRoot, config);
+            final HoleCapability capability = hole.lastCapability();
+            final HoleSettingsResolveClient resolver = capability != null && capability.supportsResolve() && capability.executable() != null
+                ? new HoleSettingsResolveClient(capability.executable().toString(), hole.runner())
+                : null;
+            final FormChecks result = FormChecks.run(this.locator, settings, resolver, this.projectRoot, config);
             ApplicationManager.getApplication().invokeLater(() -> {
                 if (sequence == this.checkSequence) {
                     applyChecks(result);
@@ -393,6 +474,7 @@ final class SandboxForm implements Disposable {
 
     private void applyChecks(@NotNull FormChecks result) {
         this.checks = result;
+        applyDockerForced(result.dockerBySettings());
         this.links.show(
             result.globalSettings() == null ? null
                 : new HoleSettingsClient.SettingsFile(result.globalSettings(), result.globalSettingsExists()),
@@ -411,6 +493,34 @@ final class SandboxForm implements Disposable {
             this.loading = false;
         }
         this.onChange.run();
+    }
+
+    /**
+     * Shows Docker-in-Docker checked and fixed while the settings turn it on, and the user's own value again
+     * afterwards. The favourite and the command keep the user's value.
+     */
+    private void applyDockerForced(boolean forced) {
+        if (forced == this.dockerForced) {
+            return;
+        }
+        this.loading = true;
+        try {
+            if (forced) {
+                this.dockerUserValue = this.withDocker.isSelected();
+                this.dockerForced = true;
+                this.withDocker.setSelected(true);
+                this.withDocker.setEnabled(false);
+                this.withDocker.setText(optionText(DOCKER_LABEL, DOCKER_BY_SETTINGS_HINT, false));
+            } else {
+                this.dockerForced = false;
+                this.withDocker.setSelected(this.dockerUserValue);
+                this.withDocker.setEnabled(true);
+                this.withDocker.setText(optionText(DOCKER_LABEL, DOCKER_FLAG, true));
+            }
+        } finally {
+            this.loading = false;
+        }
+        updatePreview();
     }
 
     private void addLibraryRow(@NotNull Library library) {
@@ -484,9 +594,14 @@ final class SandboxForm implements Disposable {
 
     @NotNull
     private static JBCheckBox option(@NotNull String label, @NotNull String flag) {
-        final JBCheckBox box = new JBCheckBox("<html>" + label + "<br><small><code>" + flag + "</code></small></html>");
+        final JBCheckBox box = new JBCheckBox(optionText(label, flag, true));
         box.setOpaque(false);
         return box;
+    }
+
+    @NotNull
+    private static String optionText(@NotNull String label, @NotNull String hint, boolean code) {
+        return "<html>" + label + "<br><small>" + (code ? "<code>" + hint + "</code>" : hint) + "</small></html>";
     }
 
     @NotNull

@@ -3,6 +3,7 @@ package io.github.lukashornych.hole.idea.ui.library;
 import io.github.lukashornych.hole.idea.hole.HoleSettingsClient;
 import io.github.lukashornych.hole.idea.hole.SettingsLibraries;
 import io.github.lukashornych.hole.idea.model.Library;
+import io.github.lukashornych.hole.idea.model.ResolvedSettings;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -35,6 +36,8 @@ final class LibraryTableModel extends AbstractTableModel {
         GLOBAL("global"),
         PROJECT("project"),
         PROJECT_OVERRIDES_GLOBAL("project (overrides global)"),
+        /** The sandbox's profile (or one it extends): read-only here. */
+        PROFILE("profile"),
         THIS_START("this start");
 
         private final String text;
@@ -65,7 +68,7 @@ final class LibraryTableModel extends AbstractTableModel {
             return switch (this) {
                 case GLOBAL -> HoleSettingsClient.Scope.GLOBAL;
                 case PROJECT, PROJECT_OVERRIDES_GLOBAL -> HoleSettingsClient.Scope.PROJECT;
-                case THIS_START -> null;
+                case PROFILE, THIS_START -> null;
             };
         }
     }
@@ -92,21 +95,33 @@ final class LibraryTableModel extends AbstractTableModel {
      * @param source    where it comes from
      * @param change    compared with the snapshot
      * @param warning   a likely problem (the same directory under another key), empty when none
+     * @param profile   the profile's source text (e.g. {@code profile 'work'}) for a {@link Source#PROFILE} row, otherwise
+     *                  empty
      */
     record Row(
         @NotNull String hostPath, @NotNull String mountPath, boolean readWrite, boolean valid, @NotNull Source source,
-        @NotNull Change change, @NotNull String warning
+        @NotNull Change change, @NotNull String warning, @NotNull String profile
     ) {
+
+        Row(
+            @NotNull String hostPath, @NotNull String mountPath, boolean readWrite, boolean valid, @NotNull Source source,
+            @NotNull Change change, @NotNull String warning
+        ) {
+            this(hostPath, mountPath, readWrite, valid, source, change, warning, "");
+        }
 
         /**
          * Returns {@code true} when Remove and Edit can change it: a library of a settings file that is still there.
          */
         boolean editable() {
-            return this.source != Source.THIS_START && this.change != Change.REMOVED;
+            return this.source != Source.THIS_START && this.source != Source.PROFILE && this.change != Change.REMOVED;
         }
 
         @NotNull
         String sourceText() {
+            if (this.source == Source.PROFILE) {
+                return this.profile.isEmpty() ? this.source.text() : this.profile;
+            }
             return switch (this.change) {
                 case NONE -> this.source.text();
                 case CHANGED -> this.source.text() + " · " + RESTART_TO_APPLY;
@@ -136,6 +151,25 @@ final class LibraryTableModel extends AbstractTableModel {
         @NotNull List<Library> thisStart,
         @NotNull SettingsLibraries.HostResolver resolver
     ) {
+        return rows(files, snapshot, thisStart, List.of(), "", resolver);
+    }
+
+    /**
+     * Builds the rows, with the libraries of the sandbox's profile: merged `libraries` whose key is in neither file's
+     * top level, as read-only rows.
+     *
+     * @param merged  the `libraries` of the merged settings of the sandbox's agent spec, empty without a profile source
+     * @param profile the profile's source text, e.g. {@code profile 'work'}
+     */
+    @NotNull
+    static List<Row> rows(
+        @NotNull List<SettingsLibraries.Library> files,
+        @Nullable List<SettingsLibraries.Library> snapshot,
+        @NotNull List<Library> thisStart,
+        @NotNull List<ResolvedSettings.LibraryEntry> merged,
+        @NotNull String profile,
+        @NotNull SettingsLibraries.HostResolver resolver
+    ) {
         final List<Row> rows = new ArrayList<>();
         final Map<String, SettingsLibraries.Library> before = new LinkedHashMap<>();
         if (snapshot != null) {
@@ -151,6 +185,13 @@ final class LibraryTableModel extends AbstractTableModel {
         for (SettingsLibraries.Library removed : before.values()) {
             rows.add(new Row(removed.hostPath(), removed.mountPath(), removed.readWrite(), removed.valid(),
                 Source.of(removed.origin()), Change.REMOVED, ""));
+        }
+        final java.util.Set<String> inFiles = new java.util.HashSet<>();
+        files.forEach(library -> inFiles.add(library.hostPath()));
+        for (ResolvedSettings.LibraryEntry library : merged) {
+            if (!inFiles.contains(library.hostPath())) {
+                rows.add(new Row(library.hostPath(), library.mountPath(), library.readWrite(), true, Source.PROFILE, Change.NONE, "", profile));
+            }
         }
         for (Library library : thisStart) {
             if (!library.isBlank()) {
@@ -221,7 +262,7 @@ final class LibraryTableModel extends AbstractTableModel {
                     .map(other -> other.hostPath() + " (" + other.source().text() + ")")
                     .reduce((a, b) -> a + ", " + b).orElse("") + " — Hole mounts only one of them";
             }
-            warned.add(new Row(row.hostPath(), row.mountPath(), row.readWrite(), row.valid(), row.source(), row.change(), warning));
+            warned.add(new Row(row.hostPath(), row.mountPath(), row.readWrite(), row.valid(), row.source(), row.change(), warning, row.profile()));
         }
         return warned;
     }

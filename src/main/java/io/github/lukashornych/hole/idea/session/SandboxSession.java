@@ -3,7 +3,10 @@ package io.github.lukashornych.hole.idea.session;
 import com.intellij.openapi.Disposable;
 import com.intellij.openapi.diagnostic.Logger;
 import com.pty4j.PtyProcess;
+import io.github.lukashornych.hole.idea.agent.AgentKind;
+import io.github.lukashornych.hole.idea.agent.AgentSessions;
 import io.github.lukashornych.hole.idea.hole.HoleCommandBuilder;
+import io.github.lukashornych.hole.idea.hole.SessionHook;
 import io.github.lukashornych.hole.idea.hole.MetadataPoller;
 import io.github.lukashornych.hole.idea.model.InstanceInfo;
 import io.github.lukashornych.hole.idea.model.SandboxConfig;
@@ -14,6 +17,7 @@ import java.io.IOException;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -46,6 +50,14 @@ import java.util.concurrent.TimeoutException;
  * exited a new `hole start` (with a new instance ID and the given launch) is spawned instead of closing the tab. A
  * close request while the restart is pending wins; Force Stop during a restart only kills the old process.
  * {@link #relaunch(Launch)} does the same for an EXITED sandbox, without a process to stop.</p>
+ *
+ * <p>With session tracking ({@link Launch#tracking()}) every attempt gets its own session hook folder
+ * ({@link SessionHookFolder}). When the attempt has exited, the session it was running is read from that folder (the
+ * last hook event, otherwise the session it was started to resume) before the folder is deleted; a restart
+ * ({@link ResumePolicy.Mode#CONTINUE}) resumes that session when its transcript holds a conversation of the project.
+ * An attempt that resumed a session and then exited non-zero by itself (EXITED, not stopped by the plugin, not
+ * replaced by the duplicate-ID retry) before its hook reported anything makes the next restart start a new session,
+ * so a resume that fails cannot loop; once the hook reported, the session ran, and a later crash keeps it.</p>
  *
  * <p>Thread-safe. Listeners are called on the thread that caused the change (process reaper, poller, terminal
  * emulator or caller thread) and must switch to the EDT themselves.</p>
@@ -131,7 +143,9 @@ public final class SandboxSession {
             id = this.instanceId;
             first = this.launch;
         }
-        final Attempt firstAttempt = spawn(first, id);
+        final SessionTracking tracking = first.tracking();
+        final Attempt firstAttempt = spawn(first, id,
+            tracking != null && tracking.policy().mode() == ResumePolicy.Mode.RESUME ? tracking.policy().sessionId() : null);
         synchronized (this) {
             this.attempt = firstAttempt;
         }
@@ -164,6 +178,24 @@ public final class SandboxSession {
     @Nullable
     public synchronized Path pasteDirectory() {
         return this.attempt == null || this.attempt.exited || !this.state.isAlive() ? null : this.attempt.pasteDirectory;
+    }
+
+    /**
+     * Returns the agent session the current process runs while it is alive: the last session its hook reported,
+     * otherwise the one it was started to resume. {@code null} without session tracking, before the first event of a
+     * new session, or when the session has ended. Reads the hook folder; call off the EDT.
+     */
+    @Nullable
+    public String currentAgentSessionId() {
+        final Attempt current;
+        synchronized (this) {
+            current = this.attempt == null || this.attempt.exited || !this.state.isAlive() ? null : this.attempt;
+        }
+        if (current == null || current.kind == null) {
+            return null;
+        }
+        final String reported = SessionHookFolder.currentSession(current.hookFolder, current.kind);
+        return reported != null ? reported : current.resumeId;
     }
 
     /**
@@ -364,23 +396,54 @@ public final class SandboxSession {
         }
     }
 
+    /**
+     * @param resumeId the agent session to resume, {@code null} for a new one; ignored without session tracking
+     */
     @NotNull
-    private Attempt spawn(@NotNull Launch with, @NotNull String id) throws IOException {
+    private Attempt spawn(@NotNull Launch with, @NotNull String id, @Nullable String resumeId) throws IOException {
         final String executable = with.executable().toString();
         // before the spawn: Hole skips a missing library with only a warning
         final Path pasteDirectory = with.config().imagePaste() ? this.services.pastes().create(id) : null;
         final String paste = pasteDirectory == null ? null : pasteDirectory.toString();
+        final SessionTracking tracking = with.debug() ? null : with.tracking();
+        final AgentKind kind = tracking == null ? null : tracking.kind();
+        final String resume = kind != null && resumeId != null && kind.isSessionId(resumeId) ? resumeId : null;
+        final Path hookFolder = kind == null ? null : this.services.sessionHooks().create(id, kind);
         final PtyProcess process;
         try {
             final List<String> command = with.debug()
                 ? HoleCommandBuilder.debug(executable, with.config(), id, paste)
-                : HoleCommandBuilder.start(executable, with.config(), id, paste);
+                : HoleCommandBuilder.start(executable, with.config(), id, paste, sessionHook(kind, hookFolder, resume));
             process = this.services.runner().spawn(command, with.workingDirectory(), with.environment());
         } catch (IOException | RuntimeException e) {
             this.services.pastes().delete(pasteDirectory);
+            this.services.sessionHooks().delete(hookFolder);
             throw e;
         }
-        return new Attempt(id, process, pasteDirectory);
+        if (resume != null) {
+            LOG.info("Sandbox " + id + " resumes " + kind.displayName() + " session " + resume);
+        }
+        return new Attempt(id, process, pasteDirectory, kind, hookFolder, resume);
+    }
+
+    /**
+     * Returns the agent arguments and the mount of session tracking: the hook only with its folder, the resume
+     * arguments in any case.
+     */
+    @Nullable
+    private static SessionHook sessionHook(@Nullable AgentKind kind, @Nullable Path hookFolder, @Nullable String resumeId) {
+        if (kind == null) {
+            return null;
+        }
+        final List<String> arguments = new ArrayList<>();
+        if (hookFolder != null) {
+            arguments.addAll(kind.hookArguments());
+        }
+        if (resumeId != null) {
+            arguments.addAll(kind.resumeArguments(resumeId));
+        }
+        return hookFolder == null && arguments.isEmpty() ? null
+            : new SessionHook(hookFolder == null ? null : hookFolder.toString(), arguments);
     }
 
     private void watch(@NotNull Attempt current) {
@@ -449,6 +512,13 @@ public final class SandboxSession {
         exited.exited = true;
         // `hole start` has finished its teardown: nothing mounts the pasted images any more
         this.services.pastes().delete(exited.pasteDirectory);
+        // nothing writes the hook's events any more: read the session the attempt ran last, then drop the folder
+        if (exited.kind != null) {
+            final String reported = SessionHookFolder.currentSession(exited.hookFolder, exited.kind);
+            exited.lastSession = reported != null ? reported : exited.resumeId;
+            exited.hookReported = reported != null;
+        }
+        this.services.sessionHooks().delete(exited.hookFolder);
         final int code = exitValue(exited.process);
         final boolean mayRetry;
         final Launch restartWith;
@@ -476,7 +546,7 @@ public final class SandboxSession {
                 this.retried = true;
             }
             LOG.info("Hole rejected instance ID " + exited.instanceId + " (in use or leftovers); starting sandbox again as " + newId);
-            if (retry(newId)) {
+            if (retry(newId, exited)) {
                 return;
             }
         }
@@ -484,6 +554,9 @@ public final class SandboxSession {
         synchronized (this) {
             this.exitCode = code;
             this.state = this.closeRequested || code == 0 ? SessionState.CLOSED : SessionState.EXITED;
+            // a resume that ended by itself with an error before its hook reported anything: the next restart must not
+            // repeat it; once the hook reported, the session ran and a later crash does not drop it
+            exited.resumeFailed = this.state == SessionState.EXITED && exited.resumeId != null && !exited.hookReported;
         }
         if (code != 0) {
             LOG.info("Sandbox " + exited.instanceId + " (" + launch().describe() + ") exited with code " + code
@@ -506,9 +579,10 @@ public final class SandboxSession {
         }
         final String newId = this.services.instanceIds().get();
         LOG.info("Starting sandbox " + exited.instanceId + " again as " + newId);
+        final String resumeId = resumeIdAfter(exited, next);
         final Attempt nextAttempt;
         try {
-            nextAttempt = spawn(next, newId);
+            nextAttempt = spawn(next, newId, resumeId);
         } catch (IOException | RuntimeException e) {
             // like a failed start: the user is told, the tab stays with the old output
             LOG.warn("Could not restart sandbox (" + next.describe() + ", instance " + newId + "): " + e.getMessage());
@@ -519,6 +593,21 @@ public final class SandboxSession {
             return;
         }
         install(nextAttempt, next, true);
+    }
+
+    /**
+     * Returns the session a restart or relaunch resumes (see {@link ResumeDecision}). Reads the agent's files; runs on
+     * the background thread that awaited the exit.
+     */
+    @Nullable
+    private static String resumeIdAfter(@NotNull Attempt exited, @NotNull Launch next) {
+        final SessionTracking tracking = next.debug() ? null : next.tracking();
+        if (tracking == null) {
+            return null;
+        }
+        final String session = exited.kind == tracking.kind() ? exited.lastSession : null;
+        return ResumeDecision.resumeId(tracking.policy(), session, exited.resumeFailed,
+            id -> AgentSessions.hasConversation(tracking.home(), next.projectDirectory(), id));
     }
 
     /**
@@ -540,14 +629,15 @@ public final class SandboxSession {
      *
      * @return {@code false} when the session is closing or the new process could not be spawned
      */
-    private boolean retry(@NotNull String newId) {
+    private boolean retry(@NotNull String newId, @NotNull Attempt exited) {
         if (isClosing()) {
             return false;
         }
         final Launch current = launch();
         final Attempt nextAttempt;
         try {
-            nextAttempt = spawn(current, newId);
+            // the same session again: Hole refused the instance ID before the agent ran
+            nextAttempt = spawn(current, newId, exited.resumeId);
         } catch (IOException e) {
             LOG.warn("Could not start sandbox again (" + current.describe() + ", instance " + newId + "): " + e.getMessage());
             return false;
@@ -644,6 +734,7 @@ public final class SandboxSession {
      * @param workingDirectory the IDE project root
      * @param projectDirectory {@code config.projectPath()} resolved against the project root (for titles)
      * @param environment      environment of the user's shell
+     * @param tracking         session tracking of the launch, {@code null} when it is off
      */
     public record Launch(
         @NotNull SandboxConfig config,
@@ -651,11 +742,29 @@ public final class SandboxSession {
         @NotNull Path executable,
         @NotNull Path workingDirectory,
         @NotNull Path projectDirectory,
-        @NotNull Map<String, String> environment
+        @NotNull Map<String, String> environment,
+        @Nullable SessionTracking tracking
     ) {
 
         public Launch {
             environment = Map.copyOf(environment);
+        }
+
+        /**
+         * A launch without session tracking.
+         */
+        public Launch(
+            @NotNull SandboxConfig config, boolean debug, @NotNull Path executable, @NotNull Path workingDirectory,
+            @NotNull Path projectDirectory, @NotNull Map<String, String> environment
+        ) {
+            this(config, debug, executable, workingDirectory, projectDirectory, environment, null);
+        }
+
+        /**
+         * Returns {@code true} when the agent's session is tracked: a restart continues it when it can.
+         */
+        public boolean tracksSession() {
+            return this.tracking != null && !this.debug;
         }
 
         /**
@@ -667,7 +776,8 @@ public final class SandboxSession {
             return "agent " + this.config.agent()
                 + (this.config.profile().isBlank() ? "" : ", profile " + this.config.profile())
                 + ", project " + this.projectDirectory
-                + (this.debug ? ", debug shell" : "");
+                + (this.debug ? ", debug shell" : "")
+                + (tracksSession() ? ", session tracking" : "");
         }
 
         @Override
@@ -743,6 +853,18 @@ public final class SandboxSession {
         private final PtyProcess process;
         /** Mounted for the image paste, {@code null} when the process was started without it. */
         private final Path pasteDirectory;
+        /** The agent whose session is tracked, {@code null} without session tracking. */
+        private final AgentKind kind;
+        /** Mounted for the session hook, {@code null} when the process was started without it. */
+        private final Path hookFolder;
+        /** The session the process was started to resume, {@code null} for a new one. */
+        private final String resumeId;
+        /** The session it ran last, read once it has exited. */
+        private volatile String lastSession;
+        /** It resumed a session and exited non-zero by itself. */
+        private volatile boolean resumeFailed;
+        /** Its hook reported a session (read once it has exited). */
+        private volatile boolean hookReported;
         private final StringBuilder earlyOutput = new StringBuilder();
         private final CompletableFuture<Void> outputClosed = new CompletableFuture<>();
         /** Clipboard writes (OSC 52) of this process; a new process starts with a fresh one. */
@@ -756,10 +878,16 @@ public final class SandboxSession {
          */
         private volatile boolean connected;
 
-        private Attempt(@NotNull String instanceId, @NotNull PtyProcess process, @Nullable Path pasteDirectory) {
+        private Attempt(
+            @NotNull String instanceId, @NotNull PtyProcess process, @Nullable Path pasteDirectory, @Nullable AgentKind kind,
+            @Nullable Path hookFolder, @Nullable String resumeId
+        ) {
             this.instanceId = instanceId;
             this.process = process;
             this.pasteDirectory = pasteDirectory;
+            this.kind = kind;
+            this.hookFolder = hookFolder;
+            this.resumeId = resumeId;
         }
 
         @Override
