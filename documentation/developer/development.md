@@ -46,9 +46,11 @@ so that run uses a Java 25 toolchain — e.g. the IDE's bundled JBR via
 
 Almost every test that involves Hole runs against `src/test/resources/fake-hole/hole`, a POSIX shell script that
 implements just enough of Hole 2.6.0: `start`, `list [--json] [--no-gc] [id]`, `settings get|create`, `modify` and
-`version`. Its state lives in `$FAKE_HOLE_STATE_DIR` (running instances as `hole list --json` objects, a call log,
+`version`, plus Hole 2.8.0's `settings resolve` (answered only when `FAKE_HOLE_VERSION` is 2.8.0 or newer; it prints
+`FAKE_HOLE_RESOLVE_JSON`, fails with `FAKE_HOLE_RESOLVE_EXIT`, and logs to stderr on success like Hole). Its state lives in `$FAKE_HOLE_STATE_DIR` (running instances as `hole list --json` objects, a call log,
 recorded `modify` entries), and its behaviour is switched by environment variables (`FAKE_HOLE_MODE=old`,
-`FAKE_HOLE_START_EXIT`, `FAKE_HOLE_HANG`, `FAKE_HOLE_CHILD`, …). The full list of switches is documented in the
+`FAKE_HOLE_START_EXIT`, `FAKE_HOLE_HANG`, `FAKE_HOLE_CHILD`, `FAKE_HOLE_SESSION_EVENT` — the agent's session hook
+writing into the mounted session folder —, …). The full list of switches is documented in the
 script's header — read it before writing a test.
 
 Tests use it through `testutil/FakeHole`, which installs the script into a temporary directory and provides the
@@ -96,7 +98,9 @@ command or option, or after a Hole release.
 ### Test data
 
 Test data must be anonymised: no real user paths, user names or customer project names in fixtures, JSON samples or
-expected strings. Use generic values such as `/home/user/project`, `my-project` or `example.com`.
+expected strings. Use generic values such as `/home/user/project`, `my-project` or `example.com`. The agent session
+fixtures (`src/test/resources/agent-sessions/`) are synthetic transcripts and rollouts with the project path
+`/home/user/project`, which the tests replace with a temporary project; never copy real session files.
 
 ## Manual testing
 

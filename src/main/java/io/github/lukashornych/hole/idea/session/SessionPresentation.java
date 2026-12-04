@@ -66,12 +66,30 @@ public final class SessionPresentation {
     public static String restartQuestion(
         @NotNull SandboxConfig config, @NotNull String projectFolder, @NotNull List<RestartChange> changes, long runtimeEntries
     ) {
+        return restartQuestion(config, projectFolder, changes, runtimeEntries, false);
+    }
+
+    /**
+     * Returns the question of the restart confirmation; with session tracking it says that the agent continues its
+     * current session when it can, e.g. {@code Restart 'claude' in 'my-project'? The sandbox restarts and the agent
+     * continues its current session when it can.}
+     *
+     * @param continuesSession the tab tracks the agent's session (see {@link SandboxSession.Launch#tracksSession()})
+     */
+    @NotNull
+    public static String restartQuestion(
+        @NotNull SandboxConfig config, @NotNull String projectFolder, @NotNull List<RestartChange> changes, long runtimeEntries,
+        boolean continuesSession
+    ) {
         final String changed = changes.isEmpty() ? "" : " with " + join(changes.stream().map(change -> change.text).toList());
         final String lost = runtimeEntries <= 0 ? ""
             : " " + runtimeEntries + (runtimeEntries == 1 ? " network entry" : " network entries")
                 + " added with 'hole modify' will be lost.";
         return "Restart '" + config.agentSpec() + "' in '" + projectFolder + "'" + changed + "? "
-            + "The agent session ends and a new sandbox starts in this tab." + lost;
+            + (continuesSession
+                ? "The sandbox restarts and the agent continues its current session when it can."
+                : "The agent session ends and a new sandbox starts in this tab.")
+            + lost;
     }
 
     /**

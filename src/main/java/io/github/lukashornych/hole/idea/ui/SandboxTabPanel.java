@@ -10,6 +10,7 @@ import com.intellij.openapi.ui.MessageDialogBuilder;
 import com.intellij.openapi.util.Disposer;
 import com.intellij.terminal.JBTerminalWidget;
 import io.github.lukashornych.hole.idea.git.WorktreeLister;
+import io.github.lukashornych.hole.idea.hole.HoleCapability;
 import io.github.lukashornych.hole.idea.hole.HoleExecutable;
 import io.github.lukashornych.hole.idea.hole.HoleModifyClient;
 import io.github.lukashornych.hole.idea.hole.HoleSettingsClient;
@@ -26,6 +27,7 @@ import io.github.lukashornych.hole.idea.session.SessionState;
 import io.github.lukashornych.hole.idea.ui.library.LibrariesDialog;
 import io.github.lukashornych.hole.idea.ui.network.NetworkDialog;
 import io.github.lukashornych.hole.idea.ui.network.SettingsEntrySaver;
+import io.github.lukashornych.hole.idea.ui.settings.ProfileSources;
 import io.github.lukashornych.hole.idea.ui.settings.SettingsDocuments;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -278,7 +280,7 @@ final class SandboxTabPanel extends HoleToolWindowView.Tab {
         final InstanceInfo info = this.session.snapshot().info();
         final String question = SessionPresentation.restartQuestion(
             launch.config(), SessionPresentation.projectFolder(launch.projectDirectory()), this.staged.changes(),
-            info == null ? 0 : info.runtimeEntryCount()
+            info == null ? 0 : info.runtimeEntryCount(), launch.tracksSession()
         );
         return MessageDialogBuilder.yesNo("Restart Sandbox", question)
             .yesText("Restart")
@@ -320,7 +322,8 @@ final class SandboxTabPanel extends HoleToolWindowView.Tab {
         final HoleModifyClient client = new HoleModifyClient(
             launch.executable().toString(), HoleExecutable.getInstance().runner(), directory, snapshot.instanceId()
         );
-        final SettingsEntrySaver saver = new SettingsEntrySaver(settingsDocuments(launch, directory));
+        final SettingsDocuments documents = settingsDocuments(launch, directory);
+        final SettingsEntrySaver saver = new SettingsEntrySaver(documents);
         final String title = "Network" + SessionPresentation.SEPARATOR + SessionPresentation.projectFolder(directory)
             + SessionPresentation.SEPARATOR + launch.config().agentSpec() + " (" + snapshot.instanceId() + ")";
         if (!snapshot.instanceId().equals(this.removedInstance)) {
@@ -330,7 +333,8 @@ final class SandboxTabPanel extends HoleToolWindowView.Tab {
                 this.removedFromSettings.put(setting, ConcurrentHashMap.newKeySet());
             }
         }
-        this.network = new NetworkDialog(this.project, client, saver, this.removedFromSettings, title, info.flags().unrestricted(), this::restart);
+        this.network = new NetworkDialog(this.project, client, saver, this.removedFromSettings, title, info.flags().unrestricted(),
+            this::restart, () -> ProfileSources.load(launch.executable(), launch.environment(), launch.config().agentSpec(), directory, documents));
         this.network.show();
     }
 
@@ -355,9 +359,13 @@ final class SandboxTabPanel extends HoleToolWindowView.Tab {
             this.librariesInstance = snapshot.instanceId();
             this.librariesSnapshot = new AtomicReference<>();
         }
+        final SettingsDocuments documents = settingsDocuments(launch, directory);
+        final HoleCapability capability = HoleExecutable.getInstance().lastCapability();
         this.libraries = new LibrariesDialog(
-            this.project, settingsDocuments(launch, directory), launch.config().libraries(), this.librariesSnapshot,
-            snapshot.instanceId(), title, () -> this.session.snapshot().state(), this::restart
+            this.project, documents, launch.config().libraries(), this.librariesSnapshot,
+            snapshot.instanceId(), title, () -> this.session.snapshot().state(), this::restart,
+            () -> ProfileSources.load(launch.executable(), launch.environment(), launch.config().agentSpec(), directory, documents),
+            capability != null && capability.supportsResolve()
         );
         this.libraries.show();
     }

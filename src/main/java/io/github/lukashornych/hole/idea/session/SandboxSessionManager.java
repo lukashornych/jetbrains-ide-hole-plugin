@@ -7,23 +7,36 @@ import com.intellij.openapi.components.Service;
 import com.intellij.openapi.diagnostic.Logger;
 import com.intellij.openapi.project.Project;
 import com.intellij.serviceContainer.NonInjectable;
+import io.github.lukashornych.hole.idea.agent.AgentArgsConflict;
+import io.github.lukashornych.hole.idea.agent.AgentHome;
+import io.github.lukashornych.hole.idea.agent.AgentKind;
+import io.github.lukashornych.hole.idea.agent.AgentSessionSummary;
+import io.github.lukashornych.hole.idea.agent.AgentSessions;
 import io.github.lukashornych.hole.idea.hole.HoleCapability;
+import io.github.lukashornych.hole.idea.hole.HoleCommandBuilder;
 import io.github.lukashornych.hole.idea.hole.HoleExecutable;
 import io.github.lukashornych.hole.idea.hole.HoleListClient;
 import io.github.lukashornych.hole.idea.hole.HoleSettingsLocator;
+import io.github.lukashornych.hole.idea.hole.HoleSettingsResolveClient;
 import io.github.lukashornych.hole.idea.hole.InstanceIdGenerator;
+import io.github.lukashornych.hole.idea.model.ResolvedSettings;
 import io.github.lukashornych.hole.idea.model.SandboxConfig;
 import io.github.lukashornych.hole.idea.process.ShellEnvironment;
 import io.github.lukashornych.hole.idea.process.ShellEnvironmentException;
 import io.github.lukashornych.hole.idea.ui.HoleNotifications;
+import io.github.lukashornych.hole.idea.ui.SessionTrackingConsent;
+import io.github.lukashornych.hole.idea.ui.SessionTrackingDialogs;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 import java.io.IOException;
 import java.nio.file.Path;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.Executor;
@@ -39,7 +52,13 @@ import java.util.function.Supplier;
  * selects the previously selected one.</p>
  *
  * <p>Every start and restart reads the environment of the user's shell first, then probes Hole and spawns `hole start`
- * with that environment. A failed read starts nothing and lets the user retry.</p>
+ * with that environment. A failed read starts nothing and lets the user retry. With a Hole that has
+ * `hole settings resolve` the settings are resolved next, with the same environment: Hole's errors (invalid settings,
+ * an unknown profile, a disabled agent) are shown before a tab opens, and a restart that Hole would refuse leaves the
+ * running sandbox alone. The resolved settings also decide session tracking: where the agent's sessions are on the
+ * host, whether the agent arguments conflict, and (on a start) which session to continue, asked in the session
+ * dialog when the project has sessions. The consent per agent is asked once, at the first start that could track
+ * it.</p>
  *
  * <p>Threading: {@link #start} and {@link #restart} read, probe and spawn on a background thread; all view calls and
  * the session list are confined to the UI executor (the EDT in the IDE).</p>
@@ -48,6 +67,13 @@ import java.util.function.Supplier;
 public final class SandboxSessionManager implements Disposable {
 
     private static final Logger LOG = Logger.getInstance(SandboxSessionManager.class);
+    /**
+     * One consent question per agent at a time, across projects: two first starts of an agent must not both ask.
+     * Taken only on background threads (the question waits for the EDT, which never takes it).
+     */
+    private static final Map<AgentKind, Object> CONSENT_LOCKS = new java.util.EnumMap<>(Map.of(
+        AgentKind.CLAUDE, new Object(), AgentKind.CODEX, new Object()
+    ));
 
     private final Path projectRoot;
     private final Supplier<HoleCapability> capability;
@@ -55,6 +81,7 @@ public final class SandboxSessionManager implements Disposable {
     private final SessionServices services;
     private final Executor ui;
     private final StartFailureNotifier notifier;
+    private final TrackingServices trackingServices;
 
     private final List<SandboxSession> sessions = new CopyOnWriteArrayList<>();
     /** UI-confined. */
@@ -80,9 +107,10 @@ public final class SandboxSessionManager implements Disposable {
             // no expiry condition: the runnables check `disposing` themselves, so a session spawned while the
             // project closes still gets its SIGINT
             runnable -> ApplicationManager.getApplication().invokeLater(runnable, ModalityState.any()),
-            new HoleNotifications(project)
+            new HoleNotifications(project),
+            SessionTrackingDialogs.platform(project)
         );
-        this.services.background().execute(() -> sweepPasteDirectories(this.services.pastes()));
+        this.services.background().execute(() -> sweepFolders(this.services));
     }
 
     /**
@@ -102,6 +130,29 @@ public final class SandboxSessionManager implements Disposable {
         @NotNull Executor ui,
         @NotNull StartFailureNotifier notifier
     ) {
+        this(projectRoot, capability, environment, services, ui, notifier, TrackingServices.withoutQuestions());
+    }
+
+    /**
+     * @param projectRoot  IDE project root: working directory of `hole start`
+     * @param capability   locates and probes Hole (blocking)
+     * @param environment  reads the user's shell environment (blocking)
+     * @param services     what sessions need
+     * @param ui           runs view updates (the EDT in the IDE)
+     * @param notifier     reports starts that produce no tab
+     * @param tracking     `hole settings resolve`, the stored consent and the session tracking dialogs
+     */
+    @NonInjectable
+    public SandboxSessionManager(
+        @NotNull Path projectRoot,
+        @NotNull Supplier<HoleCapability> capability,
+        @NotNull EnvironmentSource environment,
+        @NotNull SessionServices services,
+        @NotNull Executor ui,
+        @NotNull StartFailureNotifier notifier,
+        @NotNull TrackingServices tracking
+    ) {
+        this.trackingServices = Objects.requireNonNull(tracking, "tracking");
         this.projectRoot = Objects.requireNonNull(projectRoot, "projectRoot");
         this.capability = Objects.requireNonNull(capability, "capability");
         this.environment = Objects.requireNonNull(environment, "environment");
@@ -141,16 +192,16 @@ public final class SandboxSessionManager implements Disposable {
 
     /**
      * Starts a sandbox in a new tab. The shell environment is read and Hole is probed first; when the environment
-     * cannot be read, Hole is missing or too old, or the process cannot be spawned, the user is told and no tab is
-     * created. Errors Hole itself prints (Docker not running,
-     * unknown profile) stay readable in the tab, which then shows "Exited with code N".
+     * cannot be read, Hole is missing or too old, `hole settings resolve` refuses the settings, or the process cannot
+     * be spawned, the user is told and no tab is created. Errors Hole itself prints at the start (Docker not running,
+     * or an unknown profile with a Hole before 2.8.0) stay readable in the tab, which then shows "Exited with code N".
      *
      * @param config     sandbox configuration
      * @param debug      open a debug shell instead of the agent
      * @param instanceId instance ID to use (e.g. the one shown in the command preview), or {@code null} to generate one
      * @return completes with the session once its tab is requested, or with {@code null} when nothing was started
-     * (the user was notified then, also after an unexpected exception); completes exceptionally only on an
-     * {@link Error}
+     * (the user was notified then, also after an unexpected exception, unless the user cancelled the session popup);
+     * completes exceptionally only on an {@link Error}
      */
     @NotNull
     public CompletableFuture<SandboxSession> start(@NotNull SandboxConfig config, boolean debug, @Nullable String instanceId) {
@@ -292,6 +343,41 @@ public final class SandboxSessionManager implements Disposable {
 
     @Nullable
     private SandboxSession startInBackground(@NotNull SandboxConfig config, boolean debug, @Nullable String preferredId) {
+        // the session question opens at once when it is likely to be asked; the sessions load while it is shown
+        final TrackingServices.SessionQuestion early = openEarly(config, debug);
+        try {
+            return startInBackground(config, debug, preferredId, early);
+        } finally {
+            if (early != null) {
+                early.dismiss();
+            }
+        }
+    }
+
+    /**
+     * Opens the session question before anything is read when the start will probably ask it: a tracked agent the
+     * user agreed to, no debug shell, and the last probe found a Hole with `settings resolve`. Whatever the start then
+     * finds (no mount, no sessions, an error), the caller dismisses it.
+     */
+    @Nullable
+    private TrackingServices.SessionQuestion openEarly(@NotNull SandboxConfig config, boolean debug) {
+        final Optional<AgentKind> kind = AgentKind.of(config.agentSpec());
+        if (debug || kind.isEmpty() || !Boolean.TRUE.equals(this.trackingServices.preferences().sessionTracking(kind.get()))
+            || !this.trackingServices.resolveLikely().getAsBoolean()) {
+            return null;
+        }
+        return this.trackingServices.chooser().open(config.agentSpec(), folderName(projectDirectory(config, Map.of())));
+    }
+
+    private static boolean cancelled(@NotNull TrackingServices.SessionQuestion question) {
+        final TrackingServices.Choice answer = question.answered();
+        return answer != null && answer.kind() == TrackingServices.Choice.Kind.CANCEL;
+    }
+
+    @Nullable
+    private SandboxSession startInBackground(
+        @NotNull SandboxConfig config, boolean debug, @Nullable String preferredId, @Nullable TrackingServices.SessionQuestion early
+    ) {
         // before the probe: it locates `hole` on the PATH the read has just refreshed
         final Map<String, String> env = readEnvironment(() -> start(config, debug, preferredId));
         if (env == null) {
@@ -306,8 +392,36 @@ public final class SandboxSessionManager implements Disposable {
             // Hole prints the reason (e.g. no container engine) in the tab itself
             LOG.info("Starting a sandbox although the Hole probe failed: " + hole.message());
         }
+        final Path projectDirectory = projectDirectory(config, env);
+        final SessionTracking tracking;
+        if (hole.supportsResolve()) {
+            final ResolvedSettings settings = resolve(hole.executable(), env, config, projectDirectory, false);
+            if (settings == null) {
+                return null;
+            }
+            final StartTracking decided = trackingForStart(config, debug, settings, projectDirectory, env, early);
+            if (!decided.proceed()) {
+                // the user cancelled the session popup, or the project closed while a dialog was open
+                return null;
+            }
+            tracking = decided.tracking();
+        } else {
+            tracking = null;
+        }
+        if (early != null) {
+            if (early.answered() == null) {
+                // the question is open, but there is nothing to offer: it says so instead of vanishing
+                early.offer(List.of(), Set.of());
+                early.await();
+            }
+            if (cancelled(early) || this.disposing) {
+                // Esc in the question: the user wants no sandbox, whatever tracking found
+                return null;
+            }
+            early.dismiss();
+        }
         final String instanceId = InstanceIdGenerator.isValid(preferredId) ? preferredId : this.services.instanceIds().get();
-        final SandboxSession.Launch launch = launch(config, debug, hole.executable(), env);
+        final SandboxSession.Launch launch = launch(config, debug, hole.executable(), env, projectDirectory, tracking);
         final SandboxSession session = new SandboxSession(launch, instanceId, this.services, this.sessionListener);
         try {
             session.start();
@@ -347,7 +461,16 @@ public final class SandboxSessionManager implements Disposable {
         }
         final SandboxSession.Launch current = session.launch();
         final SandboxConfig config = newConfig != null ? newConfig : current.config();
-        final SandboxSession.Launch next = launch(config, current.debug(), hole.executable(), env);
+        final Path projectDirectory = projectDirectory(config, env);
+        SessionTracking tracking = null;
+        if (hole.supportsResolve()) {
+            final ResolvedSettings settings = resolve(hole.executable(), env, config, projectDirectory, true);
+            if (settings == null) {
+                return false;
+            }
+            tracking = trackingForRestart(config, current.debug(), settings, projectDirectory, env);
+        }
+        final SandboxSession.Launch next = launch(config, current.debug(), hole.executable(), env, projectDirectory, tracking);
         // each call refuses any state other than its own
         return clicked == SessionState.EXITED ? session.relaunch(next) : session.restart(next);
     }
@@ -384,12 +507,194 @@ public final class SandboxSessionManager implements Disposable {
         @NotNull SandboxConfig config,
         boolean debug,
         @NotNull Path executable,
-        @NotNull Map<String, String> env
+        @NotNull Map<String, String> env,
+        @NotNull Path projectDirectory,
+        @Nullable SessionTracking tracking
     ) {
-        final Path projectDirectory = new HoleSettingsLocator(() -> env)
+        return new SandboxSession.Launch(config, debug, executable, this.projectRoot, projectDirectory, env, tracking);
+    }
+
+    @NotNull
+    private Path projectDirectory(@NotNull SandboxConfig config, @NotNull Map<String, String> env) {
+        return new HoleSettingsLocator(() -> env)
             .resolveProjectDirectory(this.projectRoot, config.projectPath())
             .orElse(this.projectRoot);
-        return new SandboxSession.Launch(config, debug, executable, this.projectRoot, projectDirectory, env);
+    }
+
+    /**
+     * Runs `hole settings resolve` for a start or restart; on failure tells the user (Hole's message only in the
+     * balloon, never in a log).
+     *
+     * @return the settings, {@code null} when nothing may be started
+     */
+    @Nullable
+    private ResolvedSettings resolve(
+        @NotNull Path executable, @NotNull Map<String, String> env, @NotNull SandboxConfig config,
+        @NotNull Path projectDirectory, boolean restart
+    ) {
+        final HoleSettingsResolveClient.Resolution resolution =
+            this.trackingServices.resolver().resolve(executable, env, config.agentSpec(), projectDirectory);
+        if (resolution.settings() == null) {
+            if (!this.disposing) {
+                this.notifier.resolveFailed(config.agentSpec(), folderName(projectDirectory), resolution.failure(), restart);
+            }
+            return null;
+        }
+        return resolution.settings();
+    }
+
+    /**
+     * Decides session tracking for a start: asks for the consent the first time the agent could be tracked, and lets
+     * the user choose a session when the project has some.
+     *
+     * @return the tracking, or that nothing may be started (the user cancelled the session popup, or the project
+     * closed meanwhile)
+     */
+    @NotNull
+    private StartTracking trackingForStart(
+        @NotNull SandboxConfig config, boolean debug, @NotNull ResolvedSettings settings, @NotNull Path projectDirectory,
+        @NotNull Map<String, String> env, @Nullable TrackingServices.SessionQuestion early
+    ) {
+        final Optional<Candidate> candidate = candidate(config, debug, settings, projectDirectory, env);
+        if (candidate.isEmpty()) {
+            return StartTracking.OFF;
+        }
+        final AgentKind kind = candidate.get().home().kind();
+        Boolean consent;
+        synchronized (CONSENT_LOCKS.get(kind)) {
+            consent = this.trackingServices.preferences().sessionTracking(kind);
+            // the candidate means: Hole has `settings resolve`, the agent's folder is mounted, no debug shell
+            if (SessionTrackingConsent.shouldAsk(true, consent, true, debug)) {
+                final TrackingServices.ConsentAnswer answer = this.trackingServices.consent().ask(kind);
+                if (this.disposing) {
+                    return StartTracking.CANCELLED;
+                }
+                if (answer != TrackingServices.ConsentAnswer.CLOSED) {
+                    consent = answer == TrackingServices.ConsentAnswer.TRACK;
+                    this.trackingServices.preferences().setSessionTracking(kind, consent);
+                    LOG.info("Session tracking of " + kind.displayName() + (consent ? " allowed" : " declined"));
+                }
+            }
+        }
+        if (!Boolean.TRUE.equals(consent) || conflicts(kind, config, settings)) {
+            return StartTracking.OFF;
+        }
+        final TrackingServices.Choice chosenEarly = early == null ? null : early.answered();
+        if (chosenEarly != null) {
+            // chosen while the sessions loaded: New Session (Cancel is handled by the caller)
+            return chosenEarly.kind() == TrackingServices.Choice.Kind.CANCEL ? StartTracking.CANCELLED
+                : new StartTracking(true, new SessionTracking(kind, candidate.get().home(), ResumePolicy.newSession()));
+        }
+        final List<AgentSessionSummary> sessions = AgentSessions.list(candidate.get().home(), candidate.get().projectDirectory());
+        ResumePolicy policy = ResumePolicy.newSession();
+        if (!sessions.isEmpty()) {
+            final TrackingServices.SessionQuestion question = early != null ? early
+                : this.trackingServices.chooser().open(config.agentSpec(), folderName(projectDirectory));
+            final TrackingServices.Choice choice;
+            try {
+                question.offer(sessions, openSessions());
+                choice = question.await();
+            } finally {
+                question.dismiss();
+            }
+            if (this.disposing || choice.kind() == TrackingServices.Choice.Kind.CANCEL) {
+                return StartTracking.CANCELLED;
+            }
+            if (choice.kind() == TrackingServices.Choice.Kind.RESUME && choice.sessionId() != null
+                && kind.isSessionId(choice.sessionId())) {
+                policy = ResumePolicy.resume(choice.sessionId());
+            }
+        }
+        return new StartTracking(true, new SessionTracking(kind, candidate.get().home(), policy));
+    }
+
+    /**
+     * Decides session tracking for a restart: never asks; continues the current session when it can.
+     */
+    @Nullable
+    private SessionTracking trackingForRestart(
+        @NotNull SandboxConfig config, boolean debug, @NotNull ResolvedSettings settings, @NotNull Path projectDirectory,
+        @NotNull Map<String, String> env
+    ) {
+        final Optional<Candidate> candidate = candidate(config, debug, settings, projectDirectory, env);
+        if (candidate.isEmpty()) {
+            return null;
+        }
+        final AgentKind kind = candidate.get().home().kind();
+        if (!Boolean.TRUE.equals(this.trackingServices.preferences().sessionTracking(kind)) || conflicts(kind, config, settings)) {
+            return null;
+        }
+        return new SessionTracking(kind, candidate.get().home(), ResumePolicy.continueCurrent());
+    }
+
+    /**
+     * Returns the agent home when the agent could be tracked at all: a tracked agent, not a debug shell, and a mount
+     * that brings the agent's folder from the host.
+     */
+    @NotNull
+    private static Optional<Candidate> candidate(
+        @NotNull SandboxConfig config, boolean debug, @NotNull ResolvedSettings settings, @NotNull Path projectDirectory,
+        @NotNull Map<String, String> env
+    ) {
+        final Optional<AgentKind> kind = AgentKind.of(config.agentSpec());
+        if (debug || kind.isEmpty()) {
+            return Optional.empty();
+        }
+        final Path realDirectory;
+        try {
+            // Hole resolves the project with Abs + EvalSymlinks; a missing directory is Hole's to report
+            realDirectory = projectDirectory.toRealPath();
+        } catch (IOException | RuntimeException e) {
+            return Optional.empty();
+        }
+        return AgentHome.find(settings, kind.get(), realDirectory, env).map(home -> new Candidate(home, realDirectory));
+    }
+
+    private static boolean conflicts(@NotNull AgentKind kind, @NotNull SandboxConfig config, @NotNull ResolvedSettings settings) {
+        final Optional<String> conflict = AgentArgsConflict.check(
+            kind, HoleCommandBuilder.parseAgentArgs(config.agentArgs()), settings.agentArgs(kind.agent())
+        );
+        conflict.ifPresent(flag -> LOG.info("Session tracking is off for this start: the agent arguments contain " + flag));
+        return conflict.isPresent();
+    }
+
+    /**
+     * Returns the agent sessions current in the tabs of this project. Reads their hook folders.
+     */
+    @NotNull
+    private Set<String> openSessions() {
+        final Set<String> open = new HashSet<>();
+        for (SandboxSession session : this.sessions) {
+            final String id = session.currentAgentSessionId();
+            if (id != null) {
+                open.add(id);
+            }
+        }
+        return open;
+    }
+
+    @NotNull
+    private static String folderName(@NotNull Path directory) {
+        final Path name = directory.getFileName();
+        return name == null ? directory.toString() : name.toString();
+    }
+
+    /**
+     * Session tracking decided for a start.
+     *
+     * @param proceed  the start goes on
+     * @param tracking the tracking of the launch, {@code null} when it is off
+     */
+    private record StartTracking(boolean proceed, @Nullable SessionTracking tracking) {
+
+        static final StartTracking OFF = new StartTracking(true, null);
+        static final StartTracking CANCELLED = new StartTracking(false, null);
+    }
+
+    /**
+     * The agent's home and the project directory as Hole resolves it.
+     */
+    private record Candidate(@NotNull AgentHome home, @NotNull Path projectDirectory) {
     }
 
     private void added(@NotNull SandboxSession session) {
@@ -440,15 +745,20 @@ public final class SandboxSessionManager implements Disposable {
     }
 
     /**
-     * Removes the paste directories of sandboxes that are gone: {@link #dispose()} does not wait for the exits, and
-     * after a SIGKILL of the IDE nothing deletes them. Blocking.
+     * Removes the paste directories and session hook folders of sandboxes that are gone: {@link #dispose()} does not
+     * wait for the exits, and after a SIGKILL of the IDE nothing deletes them. Blocking.
      */
-    private static void sweepPasteDirectories(@NotNull PasteDirectory pastes) {
+    private static void sweepFolders(@NotNull SessionServices services) {
         final HoleExecutable hole = HoleExecutable.getInstance();
         hole.locate().ifPresent(executable -> {
-            final int removed = pastes.sweep(new HoleListClient(executable.toString(), hole.runner()));
-            if (removed > 0) {
-                LOG.info("Removed " + removed + " paste directories of ended sandboxes");
+            final HoleListClient list = new HoleListClient(executable.toString(), hole.runner());
+            final int pastes = services.pastes().sweep(list);
+            if (pastes > 0) {
+                LOG.info("Removed " + pastes + " paste directories of ended sandboxes");
+            }
+            final int hooks = services.sessionHooks().sweep(list);
+            if (hooks > 0) {
+                LOG.info("Removed " + hooks + " session folders of ended sandboxes");
             }
         });
     }

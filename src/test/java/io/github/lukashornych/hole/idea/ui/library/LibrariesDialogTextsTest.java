@@ -42,6 +42,8 @@ class LibrariesDialogTextsTest {
         assertEquals(LibrariesDialog.REMOVED_HINT,
             LibrariesDialog.hint(new Row("~/a", "/a", false, true, Source.GLOBAL, Change.REMOVED, "")));
         assertEquals("dup", LibrariesDialog.hint(new Row("~/a", "/a", false, true, Source.GLOBAL, Change.NONE, "dup")));
+        assertEquals("From the profile 'work' (or a profile it extends) — edit the settings file",
+            LibrariesDialog.hint(new Row("~/a", "/a", false, true, Source.PROFILE, Change.NONE, "", "profile 'work'")));
     }
 
     @Test

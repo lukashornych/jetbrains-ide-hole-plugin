@@ -155,6 +155,53 @@ class FakeHoleScriptTest {
     }
 
     @Test
+    void settingsResolveAnswersFromTwoEightAndLogsOnStderr() throws Exception {
+        final CliRunner runner = new CliRunner(this.hole::environment);
+        final List<String> command = HoleCommandBuilder.settingsResolve(this.hole.executable().toString(), "claude", this.temp.toString());
+
+        final CliResult old = runner.run(command, null, Duration.ofSeconds(10));
+        assertEquals(1, old.exitCode());
+        assertEquals("invalid settings subcommand 'resolve'; expected create, open or get", old.errorMessage());
+
+        this.hole.environment().put("FAKE_HOLE_VERSION", "hole 2.8.0");
+        final CliResult empty = runner.run(command, null, Duration.ofSeconds(10));
+        assertEquals(0, empty.exitCode());
+        assertEquals("{}\n", empty.stdout());
+        assertTrue(empty.stderr().startsWith("[INFO] "), empty.stderr());
+
+        final Path json = Files.writeString(this.temp.resolve("resolved.json"), "{\"container\": {\"docker\": true}}\n");
+        this.hole.environment().put("FAKE_HOLE_RESOLVE_JSON", json.toString());
+        assertEquals("{\"container\": {\"docker\": true}}\n", runner.run(command, null, Duration.ofSeconds(10)).stdout());
+
+        this.hole.environment().put("FAKE_HOLE_RESOLVE_EXIT", "1");
+        final CliResult failed = runner.run(command, null, Duration.ofSeconds(10));
+        assertEquals(1, failed.exitCode());
+        assertEquals("", failed.stdout());
+        assertEquals("fake resolve failure", failed.errorMessage());
+
+        this.hole.environment().remove("FAKE_HOLE_RESOLVE_EXIT");
+        final List<String> withSeparator = new ArrayList<>(command);
+        withSeparator.add("--");
+        assertEquals(1, runner.run(withSeparator, null, Duration.ofSeconds(10)).exitCode());
+    }
+
+    @Test
+    void startAppendsTheSessionEventToTheReadWriteSessionLibrary() throws Exception {
+        final Path folder = Files.createDirectories(this.temp.resolve("session"));
+        this.hole.environment().put("FAKE_HOLE_SESSION_EVENT", "{\"session_id\":\"s-1\",\"source\":\"startup\"}");
+        this.hole.environment().put("FAKE_HOLE_EXIT_AFTER", "0.3");
+        final List<String> command = HoleCommandBuilder.start(this.hole.executable().toString(), SandboxConfig.defaults(), "abc123",
+            null, new io.github.lukashornych.hole.idea.hole.SessionHook(folder.toString(), List.of("--settings", "x")));
+        final ProcessBuilder builder = new ProcessBuilder(command).directory(this.temp.toFile());
+        builder.environment().clear();
+        builder.environment().putAll(this.hole.environment());
+        final Process process = builder.start();
+        this.processes.add(process);
+        assertTrue(process.waitFor(10, TimeUnit.SECONDS));
+        assertEquals("{\"session_id\":\"s-1\",\"source\":\"startup\"}\n", Files.readString(folder.resolve("events.jsonl")));
+    }
+
+    @Test
     void hangModeIgnoresSigintAndNeedsSigkill() throws Exception {
         this.hole.environment().put("FAKE_HOLE_HANG", "1");
         final Process process = start("abc123");

@@ -58,6 +58,15 @@ class SessionPresentationTest {
     }
 
     @Test
+    void restartQuestionWithSessionTrackingSaysTheAgentContinues() {
+        assertEquals("Restart 'claude' in 'my-project'? The sandbox restarts and the agent continues its current session "
+            + "when it can.", SessionPresentation.restartQuestion(SandboxConfig.defaults(), "my-project", List.of(), 0, true));
+        assertTrue(SessionPresentation.restartQuestion(SandboxConfig.defaults(), "my-project", List.of(RestartChange.DOCKER_ON), 2, true)
+            .equals("Restart 'claude' in 'my-project' with Docker-in-Docker enabled? The sandbox restarts and the agent continues "
+                + "its current session when it can. 2 network entries added with 'hole modify' will be lost."));
+    }
+
+    @Test
     void restartQuestionWarnsAboutRuntimeNetworkEntries() {
         final SandboxConfig config = SandboxConfig.defaults();
         assertTrue(SessionPresentation.restartQuestion(config, "acme-cms", List.of(), 3)

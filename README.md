@@ -40,6 +40,8 @@ network policy. This plugin gives Hole a home in the IDE:
   settings file, with a restart offer to apply them,
 - **image paste** — paste a screenshot into the agent with `Cmd+V` / `Ctrl+V`, although the sandbox cannot read
   your clipboard,
+- **agent sessions** — for Claude Code and Codex, the start offers the sessions of the project to continue, and
+  *Restart* continues the session the sandbox was running (opt-in per agent, Hole 2.8.0 or newer),
 - **copy to the clipboard** — `/copy` in Claude Code (and other programs that copy through OSC 52) puts the text into
   your clipboard,
 - clickable file paths in the agent's output, also when the agent wraps a long path over two lines or in a table,
@@ -54,7 +56,7 @@ libraries) can also be changed from the IDE, and those edits keep everything els
 - IntelliJ IDEA 2025.2 or newer, or another JetBrains IDE built on the same platform (with the bundled Terminal
   plugin)
 - [Hole](https://github.com/lukashornych/hole#installation) **2.6.0 or newer** and what it needs (`docker` or
-  `podman` with compose)
+  `podman` with compose); **2.8.0 or newer** for agent sessions and for Hole's settings errors before a tab opens
 - an IDE running on macOS or Linux — the plugin signals Unix process groups and does not support IDEs on Windows
 
 ## Installation
@@ -87,6 +89,31 @@ whose `+` you clicked.
 
 Closing a tab stops its sandbox. When Hole fails to start, the tab stays open with Hole's output, so you can read the
 error.
+
+### Agent sessions
+
+With Hole 2.8.0 or newer, the plugin can track the sessions of **Claude Code** and **Codex**: a start offers the
+project's recent sessions to continue (a popup with *New Session* and the sessions), and *Restart* continues the session the sandbox was
+running, also after `/clear`. It asks once per agent whether it may (*Settings › Tools › Hole* changes it), because it
+reads the agent's session files and adds a `SessionStart` hook that reports the current session; Codex asks you once
+to trust that hook.
+
+Sessions survive a sandbox only when Hole mounts the agent's folder from your machine, so add it to your Hole
+settings (`~/.hole/settings.json`):
+
+```json
+{
+  "files": {
+    "include": {
+      "~/.claude": "~/.claude",
+      "~/.codex": "~/.codex"
+    }
+  }
+}
+```
+
+The plugin finds the folder from the settings Hole resolves (`hole settings resolve`), so a profile that mounts a
+different folder works too. Without such a mount nothing is tracked and the sandbox starts as before.
 
 ### Shell environment
 

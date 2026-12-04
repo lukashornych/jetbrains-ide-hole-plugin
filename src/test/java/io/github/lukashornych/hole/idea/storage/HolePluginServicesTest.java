@@ -2,6 +2,7 @@ package io.github.lukashornych.hole.idea.storage;
 
 import com.intellij.testFramework.fixtures.BasePlatformTestCase;
 import com.intellij.util.xmlb.XmlSerializer;
+import io.github.lukashornych.hole.idea.agent.AgentKind;
 import io.github.lukashornych.hole.idea.hole.HoleExecutable;
 import io.github.lukashornych.hole.idea.hole.MetadataPoller;
 import org.jdom.Element;
@@ -36,6 +37,34 @@ public class HolePluginServicesTest extends BasePlatformTestCase {
         final HolePluginSettings settings = new HolePluginSettings();
         settings.loadState(loaded);
         assertEquals("/Users/me/.local/bin/hole", settings.getHoleExecutablePath());
+    }
+
+    public void testSessionTrackingAndNoticeSurviveARoundTrip() {
+        final HolePluginSettings settings = new HolePluginSettings();
+        assertNull(settings.sessionTracking(AgentKind.CLAUDE));
+        assertNull(settings.sessionTracking(AgentKind.CODEX));
+        assertFalse(settings.isOlderHoleNoticeDismissed());
+        settings.setSessionTracking(AgentKind.CLAUDE, true);
+        settings.setSessionTracking(AgentKind.CODEX, false);
+        settings.setOlderHoleNoticeDismissed(true);
+
+        final Element element = XmlSerializer.serialize(settings.getState());
+        final HolePluginSettings loaded = new HolePluginSettings();
+        loaded.loadState(XmlSerializer.deserialize(element, HolePluginSettings.SettingsState.class));
+
+        assertEquals(Boolean.TRUE, loaded.sessionTracking(AgentKind.CLAUDE));
+        assertEquals(Boolean.FALSE, loaded.sessionTracking(AgentKind.CODEX));
+        assertTrue(loaded.isOlderHoleNoticeDismissed());
+    }
+
+    public void testXmlWithoutTheNewFieldsMeansNotAskedYet() throws Exception {
+        final Element old = com.intellij.openapi.util.JDOMUtil.load("<SettingsState><option name=\"holeExecutablePath\" value=\"/opt/hole\"/></SettingsState>");
+        final HolePluginSettings loaded = new HolePluginSettings();
+        loaded.loadState(XmlSerializer.deserialize(old, HolePluginSettings.SettingsState.class));
+        assertEquals("/opt/hole", loaded.getHoleExecutablePath());
+        assertNull(loaded.sessionTracking(AgentKind.CLAUDE));
+        assertNull(loaded.sessionTracking(AgentKind.CODEX));
+        assertFalse(loaded.isOlderHoleNoticeDismissed());
     }
 
     public void testExecutablePathValidation() {

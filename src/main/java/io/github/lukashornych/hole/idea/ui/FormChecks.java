@@ -1,6 +1,7 @@
 package io.github.lukashornych.hole.idea.ui;
 
 import io.github.lukashornych.hole.idea.hole.HoleSettingsClient;
+import io.github.lukashornych.hole.idea.hole.HoleSettingsResolveClient;
 import io.github.lukashornych.hole.idea.hole.HoleSettingsLocator;
 import io.github.lukashornych.hole.idea.model.Library;
 import io.github.lukashornych.hole.idea.model.SandboxConfig;
@@ -19,7 +20,9 @@ import java.util.Set;
  * File system facts about the values of a sandbox form, gathered off the EDT (debounced) and then used for the
  * settings links, the agent and profile suggestions and the validation. Relative paths are resolved against the IDE
  * project root only here; the command keeps them as typed. The settings files are located by Hole itself
- * (`hole settings get`, see {@link HoleSettingsClient}).
+ * (`hole settings get`, see {@link HoleSettingsClient}). With a Hole that has `hole settings resolve`, the merged
+ * settings of the agent spec tell whether `container.docker` turns the Docker-in-Docker sidecar on without the flag; a
+ * failed resolve shows nothing here, because Hole's errors are reported at the start.
  *
  * @param projectPath            the project path the checks were made for (as in the config)
  * @param projectDirectory       the resolved project directory, {@code null} when the value is not a valid path
@@ -32,6 +35,7 @@ import java.util.Set;
  * @param missingLibraries       library paths (as typed) that do not exist
  * @param agents                 agent suggestions
  * @param profiles               profile suggestions
+ * @param dockerBySettings       the settings turn the Docker-in-Docker sidecar on (`container.docker`)
  */
 public record FormChecks(
     @NotNull String projectPath,
@@ -42,7 +46,8 @@ public record FormChecks(
     @Nullable HoleSettingsClient.SettingsFile projectSettings,
     @NotNull Set<String> missingLibraries,
     @NotNull List<String> agents,
-    @NotNull List<String> profiles
+    @NotNull List<String> profiles,
+    boolean dockerBySettings
 ) {
 
     public FormChecks {
@@ -52,10 +57,24 @@ public record FormChecks(
     }
 
     /**
-     * Runs the checks. Blocking file access and `hole settings get` calls; call off the EDT.
+     * Runs the checks without `hole settings resolve`.
+     */
+    @NotNull
+    public static FormChecks run(
+        @NotNull HoleSettingsLocator locator,
+        @Nullable HoleSettingsClient settings,
+        @NotNull Path projectRoot,
+        @NotNull SandboxConfig config
+    ) {
+        return run(locator, settings, null, projectRoot, config);
+    }
+
+    /**
+     * Runs the checks. Blocking file access and `hole settings get` / `resolve` calls; call off the EDT.
      *
      * @param locator     resolves paths and reads suggestions from settings files
      * @param settings    asks Hole for the settings files, {@code null} when Hole was not found (no links then)
+     * @param resolver    resolves the merged settings, {@code null} when Hole has no `settings resolve`
      * @param projectRoot the IDE project root
      * @param config      the form values
      */
@@ -63,6 +82,7 @@ public record FormChecks(
     public static FormChecks run(
         @NotNull HoleSettingsLocator locator,
         @Nullable HoleSettingsClient settings,
+        @Nullable HoleSettingsResolveClient resolver,
         @NotNull Path projectRoot,
         @NotNull SandboxConfig config
     ) {
@@ -86,6 +106,11 @@ public record FormChecks(
                 missing.add(path);
             }
         }
+        boolean dockerBySettings = false;
+        if (resolver != null && !config.agent().isBlank()) {
+            final HoleSettingsResolveClient.Resolution resolution = resolver.resolve(config.agentSpec(), settingsBase);
+            dockerBySettings = resolution.settings() != null && resolution.settings().dockerByDefault();
+        }
         return new FormChecks(
             config.projectPath(),
             directory.orElse(null),
@@ -95,7 +120,8 @@ public record FormChecks(
             exists ? project.orElse(null) : null,
             missing,
             locator.agentNames(existingFiles),
-            locator.profileNames(existingFiles)
+            locator.profileNames(existingFiles),
+            dockerBySettings
         );
     }
 }

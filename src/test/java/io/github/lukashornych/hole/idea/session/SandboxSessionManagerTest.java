@@ -693,5 +693,10 @@ class SandboxSessionManagerTest {
         public void restartFailed(@NotNull String reason) {
             this.events.add("restartFailed " + reason);
         }
+
+        @Override
+        public void resolveFailed(@NotNull String agentSpec, @NotNull String project, @NotNull String message, boolean restart) {
+            this.events.add((restart ? "restartResolveFailed " : "resolveFailed ") + agentSpec + " in " + project + ": " + message);
+        }
     }
 }
