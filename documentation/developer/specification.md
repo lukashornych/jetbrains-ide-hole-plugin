@@ -12,7 +12,9 @@ Related documents:
 - [Hole README](https://github.com/lukashornych/hole#readme) – the Hole CLI contract the plugin relies on, in particular
   `--instance-id`, the [machine-readable list](https://github.com/lukashornych/hole#machine-readable-list)
   (`hole list --json`), [stopping a sandbox from another program](https://github.com/lukashornych/hole#stopping-a-sandbox-from-another-program)
-  and `hole modify` (all in Hole 2.6.0, the minimum version the plugin supports).
+  and `hole modify` (all in Hole 2.6.0, the minimum version the plugin supports), and the
+  [machine-readable settings](https://github.com/lukashornych/hole#machine-readable-settings)
+  (`hole settings resolve`, Hole 2.8.0, used when available).
 
 ## GUI
 
@@ -104,6 +106,10 @@ shows *Debug Shell*), and Shift in the location popup is not read. A worktree st
 IDE project is a sub-directory of the repository (no sub-directory mapping). Restart and the staged pill changes keep
 the chosen location.
 
+Once the location is known, a favourite start goes on like a start from the New Sandbox dialog: with Hole 2.8.0 or
+newer, settings Hole refuses are reported before a tab opens (see [Hole communication](#hole-communication)), and for
+Claude Code and Codex the [session popup](#agent-sessions) may ask which session to continue.
+
 ### Sandbox tab body
 
 The tab body has a small header and, below it, the interactive terminal with the Hole sandbox output.
@@ -170,8 +176,9 @@ keeps it. **Every restart of the tab takes the staged changes**: Apply, the tool
 by the Network and Libraries windows on close.
 
 **Restart** of a running sandbox (Apply, toolbar, Network or Libraries window) always asks first: *Restart 'claude'
-in 'my-project'? The agent session ends and a new sandbox starts in this tab.*, naming the staged changes in the order
-of the pills (*Restart 'claude' in 'my-project' with unrestricted network disabled and Docker-in-Docker enabled? …*),
+in 'my-project'? The agent session ends and a new sandbox starts in this tab.* — or, when the tab tracks the agent's
+session ([Agent sessions](#agent-sessions)), *Restart 'claude' in 'my-project'? The sandbox restarts and the agent
+continues its current session when it can.* —, naming the staged changes in the order of the pills (*Restart 'claude' in 'my-project' with unrestricted network disabled and Docker-in-Docker enabled? …*),
 plus *N network entries added with 'hole modify' will be lost.* when `hole list` reports runtime entries. *Cancel*
 keeps the staging. There is no *Do not ask again*. Restart of an exited sandbox (Apply or toolbar) asks nothing:
 there is no agent session to lose. See [Sandbox lifecycle](#sandbox-lifecycle)
@@ -244,6 +251,13 @@ editor changes count; a file that is not valid JSON counts as empty.
 - Entries in no file and not `runtime` cannot be removed: an agent's shows *From an agent — cannot be removed*; one
   from settings that is in neither file (a profile's, or one removed by hand while the sandbox runs) shows *From
   settings, but not in the top level of either file (a profile?) — edit the file*.
+- **Profile sources** (Hole 2.8.0 or newer, sandbox started with a profile): on every load the window runs
+  `hole settings resolve <agent:profile> <project>` with the sandbox's environment. An entry that is in the merged
+  setting but in neither file's top level shows *Saved in* `profile '<profile>'` and, when selected, *From the profile
+  '<profile>' (or a profile it extends) — edit the settings file*. `resolve` reads the files on disk while the window
+  reads the IDE documents: while a settings file has unsaved changes, a grey hint *Profile sources reflect the saved
+  files* is shown (the window does not save the documents). With an older Hole, or when Hole refuses the settings,
+  the window behaves as without profile sources.
 
 Unlike the TUI, **every confirmed add or remove is applied at once** (one `hole modify … add|remove v1 v2…` call, one
 gateway apply); Hole cannot apply additions and removals together, so staging would not be atomic. The entry lists
@@ -275,8 +289,12 @@ The table *Host path* | *Mount path* | *Access* (`read-only` / `read-write`) | *
   compared after `~` expansion, relative paths in the project directory, without `$VAR` expansion) is marked `⚠`;
   selecting it says *Same directory as … — Hole mounts only one of them*, or that the `--library` value of this start
   wins.
-- Libraries of `profiles.<name>.libraries` and the git worktree links are **not** listed; a grey note under the table
-  says so. A file that cannot be read (not valid JSON, `libraries` not an object) counts as empty and the window says
+- `profile '<profile>'` (Hole 2.8.0 or newer, sandbox started with a profile) — merged `libraries` from
+  `hole settings resolve` whose key is in neither file's top level, read-only (selecting one says *From the profile
+  '<profile>' (or a profile it extends) — edit the settings file*). Resolved on every load with the sandbox's
+  environment; while a settings file has unsaved changes a grey hint says *Profile sources reflect the saved files*.
+- The git worktree links are **not** listed (with an older Hole neither are the profile's libraries); a grey note
+  under the table says so. A file that cannot be read (not valid JSON, `libraries` not an object) counts as empty and the window says
   why.
 
 The first time the window opens for a sandbox instance it remembers the files' libraries (the tab keeps this
@@ -317,6 +335,88 @@ libraries.* The window closed by the sandbox tab asks nothing.
 *Libraries…* is enabled only while the sandbox runs until a sandbox that exited with an error can be restarted from
 its header (a separate change); until then the EXITED flow above applies only to a window opened while the sandbox
 was running, and the hint names a Restart that is not offered yet.
+
+### Agent sessions
+
+For **Claude Code** and **Codex**, the plugin can offer the agent's sessions of the location at start and let a
+Restart continue the session the sandbox was running. It needs Hole 2.8.0 or newer (`hole settings resolve`) and a
+`files.include` (or `libraries`) entry that brings the agent's folder from the host — e.g. `"~/.claude": "~/.claude"`
+and `"~/.codex": "~/.codex"`; without one, sessions do not survive the sandbox and nothing is tracked.
+
+**Where the sessions are.** From the resolved settings, by Hole's own rules: the agent's folder in the sandbox is
+`~/.claude` / `~/.codex`, or `CLAUDE_CONFIG_DIR` / `CODEX_HOME` when `environment` sets it to a non-empty value
+(`$VAR` and `$HOME` expanded like Hole does; a value that is not absolute then, or keeps an undefined variable, turns
+tracking off). The host folder is the one the mount in effect puts there: of the
+`files.include` and `libraries` entries (and the project mount) whose container path is that folder, a parent of it,
+or a folder below it that still covers the sessions (`projects` for Claude, `sessions` for Codex), the longest wins;
+a host path that does not exist mounts nothing. A profile that remaps the folder therefore lists that folder's
+sessions. There are no folder settings in the plugin.
+
+**Consent.** Asked **once per agent type**, at the first start of that agent with Hole 2.8.0 or newer whose settings
+mount the agent's folder (never in Debug Shell): *Track Claude Code sessions in Hole sandboxes?* with the reason —
+the plugin reads the agent's session files to offer them at start, and adds a hook that reports the current session
+so a Restart can continue it — for Codex also *Codex will ask you once to trust this hook.*, and that it can be
+changed in *Settings › Tools › Hole*. Buttons **Track Sessions** / **Not Now**; both answers are stored, closing the
+dialog counts as *Not Now* for this start and stores nothing. Either answer continues the same start. The settings
+page has a group *Agent sessions* with *Track Claude Code sessions* and *Track Codex sessions* (disabled with
+*Needs Hole 2.8.0 or newer.* when the last probe found an older Hole). The choices are stored in `options/hole.xml`,
+not roamed.
+
+**Older Hole.** With a Hole the plugin supports but without `resolve`, session tracking is off and no consent is
+asked. Once per IDE run the tool window shows *Agent session tracking needs Hole 2.8.0 or newer. Run `hole update`.*
+with **Don't show again** (stored) and **I have updated**, which probes Hole again and answers *Session tracking will
+be offered at the next start of Claude Code or Codex.* or *Still Hole <version>.*
+
+**Session popup.** A popup styled like the favourites popup, titled *Start '<agent spec>' in '<project>'*, at the
+mouse pointer like the favourites and location popups: first **+ New Session**, then a separator *Sessions* and the
+sessions, newest first. When the start will probably ask (Claude Code or Codex with the consent given, no Debug
+Shell, and the last probe found Hole 2.8.0 or newer), it opens **at once**, with *Loading sessions…* (not
+selectable) under the separator while the shell environment is read, the settings are resolved and the sessions
+are listed; *New Session* can be chosen meanwhile. Then the popup is replaced at the same place by one with the
+sessions; when there turns out to be nothing to offer (no mount, an argument conflict, no sessions), the list says
+*No sessions found* (not selectable) and the popup waits: *New Session* starts, Esc starts nothing. When the start
+fails before (e.g. Hole refuses the settings), the popup closes and the error is reported as without it. Otherwise (e.g. right after
+the consent question) it opens only when the sessions are listed, and only when there are some. Each row shows the title (the first
+prompt, on one line and cut, when there is none) and, in grey on the right, the git branch, the relative time
+(*just now*, *5 min ago*, *3 h ago*, *yesterday*, *4 days ago*, then the date) and *(open in another tab)* for a
+session current in another tab of this project; the tooltip shows the first prompt. Speed search filters by the
+row text. Choosing a session starts the agent in it, *New Session* starts a new one; **Esc** (the ad text says *Esc
+starts nothing*), a click outside or closing the project starts nothing and tells nothing — also while the sessions
+are loading. Both entry points (New
+Sandbox and favourites) show it.
+
+- **Claude** sessions are the transcripts `<folder>/projects/<encoded project path>/<id>.jsonl` of this project's
+  real path, newest 50; each shows only when it has a prompt that is not a local command (a `/clear`-only session is
+  left out). The title is Claude's last `ai-title` / `agent-name`.
+- **Codex** sessions are the rollouts `<folder>/sessions/YYYY/MM/DD/rollout-*.jsonl` whose `cwd` is the project, newest
+  day first, at most 50 sessions, 30 days back and 2 000 files read; the title is the newest name in
+  `session_index.jsonl`, otherwise the first prompt. Compressed rollouts (`.jsonl.zst`) are skipped. The plugin does
+  not read Codex's SQLite index.
+
+**The hook.** Every `hole start` of a tracked tab gets a folder of its own, `~/.hole/idea-session/<instance ID>/`,
+mounted read-write with `--library <folder>:/tmp/hole-idea-session:rw` after the image paste folder; it is deleted
+when the process has exited (and swept after a crash, like the paste folders). The agent's `SessionStart` hook runs
+`cat >> /tmp/hole-idea-session/events.jsonl; echo >> /tmp/hole-idea-session/events.jsonl` — byte for byte the same in
+every start and release — and so reports the session on startup, after `/clear` and after a resume. Claude gets it
+with `--settings /tmp/hole-idea-session/claude-settings.json` (a settings layer with only the hook, so the user's own
+settings and hooks stay), Codex with `-c hooks.SessionStart=[…]`; Codex asks once in its own *Hooks need review* to
+trust it, and the plugin never passes `--dangerously-bypass-hook-trust`. The resume arguments follow:
+`--resume <id>` (Claude), `resume <id>` (Codex).
+
+**Restart.** A restart (and the relaunch of an exited tab) continues the session the exited process was running: the
+last session its hook reported, otherwise the session it was started to resume (Codex reports a resumed session only
+with the first prompt). It resumes only when that session's transcript is a conversation of this project; otherwise
+it starts a new session. When a run that resumed a session exits non-zero by itself before its hook reported anything,
+the next Restart starts a new session — so also when the failure came from Hole (e.g. Docker not running); once the
+hook reported, the session ran, and a later crash keeps it. The duplicate-ID retry keeps the
+session.
+
+**Tracking is off** for a start when Hole is older than 2.8.0, the consent is not given, no mount brings the agent's
+folder, the start is a Debug Shell, or the agent arguments conflict — the user's *Agent arguments* or
+`agents.<agent>.args` of the settings, checked as one list. Both agents: a `--`. Claude: `--settings`, `--resume`, `-r`, `--continue`, `-c`, `--session-id`,
+`--fork-session`. Codex: `resume`, `fork`, `exec`, `review`, a `-c` / `--config` override of the `hooks` table, and a
+positional argument (a prompt) that does not follow an option written without `=`. The sandbox then starts exactly as
+before.
 
 ### Image paste
 
@@ -394,7 +494,9 @@ click. Favourites are an explicit choice of the user; they are not listed in thi
 
 Form fields:
 
-- **Agent** – `claude`, `gemini`, `codex` (and custom agents defined in Hole settings).
+- **Agent** – an editable combo suggesting the built-in agents `claude`, `gemini`, `codex`; any other name can be
+  typed. Agent and profile are not validated here: Hole reports a wrong combination at start (before a tab opens with
+  Hole 2.8.0 or newer).
 - **Profile** – none by default, or a profile defined in Hole settings (`agent:profile`).
 - **Project path** – an editable combo box. Default `.`, meaning the IDE project root (the process working directory).
   Any absolute path can be typed. The dropdown suggests all git worktrees of the project (`git worktree list --porcelain`)
@@ -403,10 +505,16 @@ Form fields:
 - **Sandbox options** (checkboxes): Docker-in-Docker sidecar (`--with-docker`), unrestricted network (`-u`), trust
   project settings (`--trust-project`), log network access on exit (`-n`), rebuild images (`-r`), update agents before
   start (`--update-agents`), and **Image paste** (on by default; not a Hole flag, see [Image paste](#image-paste)).
+  With Hole 2.8.0 or newer the form runs `hole settings resolve` (debounced, with the IDE project root when the path
+  is empty or not a directory); when the settings turn the sidecar on (`container.docker`), the Docker-in-Docker
+  checkbox shows checked and disabled with the hint *enabled by the settings*. The favourite and the command keep the
+  user's own value; the preview adds *(Docker-in-Docker enabled by the settings)*. A failed resolve shows nothing
+  here.
 - **Libraries** – repeatable rows of host path and `:rw` flag (`--library PATH[:rw]`).
 - **Agent arguments** – free text passed after `--`.
 - **Command preview** – read-only, shows both the *Start* and the *Debug* command exactly as they will be executed,
-  updated live.
+  updated live. The arguments of [session tracking](#agent-sessions) (the hook folder, `--settings`, `-c hooks…`,
+  `--resume`) are not shown: whether a sandbox gets them is decided at start.
 
 Buttons:
 
@@ -492,6 +600,17 @@ sandboxes, fanned out by instance ID; every second while starting, less often af
 engine calls; Hole still cleans up on every `hole start`. These options were added to Hole for the plugin and
 released in **Hole 2.6.0** (see the [Hole README](https://github.com/lukashornych/hole#machine-readable-list)).
 
+**Settings resolved before the start (Hole 2.8.0 or newer).** After the environment read and the probe, every start
+and restart (also of a debug shell) runs `hole settings resolve <agent[:profile]> <project directory>` with the
+environment of that start, so `HOLE_SETTINGS_FILE` and `$VAR` are the ones `hole start` sees. When Hole refuses the
+settings (invalid settings, an unknown profile, an `extends` cycle, an unknown or disabled agent, a bad override
+variable), a balloon *Cannot start '<agent spec>' in '<project>': <Hole's message>* appears and **no tab opens**; for
+a restart (*Cannot restart …*) the running sandbox is left alone. Hole's message can quote a settings value, so it
+is shown only in the balloon and never logged; neither is the printed document. Errors `resolve` does not cover
+(project trust, the container runtime, images, hooks) still appear in the tab. The plugin gates on the version only
+(`hole version` ≥ 2.8.0; development builds count) and never interprets a failed `resolve` of an older Hole; with an
+older Hole nothing is resolved and every path behaves as before.
+
 **Minimum Hole version: 2.6.0.** The plugin reads `hole version` (`hole 2.6.0`, `hole 2.6.0 (go install)`; development
 builds count as supported). For an older Hole it shows the notice "This plugin needs Hole 2.6.0 or newer. Run
 `hole update`." and disables starting sandboxes. When the version cannot be determined, starting stays possible and
@@ -520,7 +639,8 @@ writes Ctrl-C (`0x03`) to the pty.
   close; once the process has exited, `hole start` runs again **in the same tab** with a **new instance ID** (after
   Force Stop or Hole's relay timeout the old one is still taken), the same mode (agent / debug shell), the possibly
   changed config, a freshly read shell environment and a fresh probe of Hole (executable and environment may have
-  changed after `hole update`). The terminal widget is replaced, so the old output is gone. Force Stop during a
+  changed after `hole update`). With [session tracking](#agent-sessions) the agent continues the session the sandbox
+  was running when it can. The terminal widget is replaced, so the old output is gone. Force Stop during a
   restart only kills the old process; the restart goes on. A close request during a pending restart wins and closes
   the tab. When the new process cannot be started, the tab shows *Exited with code N* and a notification tells the
   user that the sandbox has stopped and the new Hole process could not be started.

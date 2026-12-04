@@ -9,7 +9,7 @@ prs: []
 areas: [src/main/java/io/github/lukashornych/hole/idea/hole, src/main/java/io/github/lukashornych/hole/idea/ui, src/main/java/io/github/lukashornych/hole/idea/ui/settings, src/main/java/io/github/lukashornych/hole/idea/ui/library, src/main/java/io/github/lukashornych/hole/idea/ui/network]
 supersedes: []
 superseded-by: []
-relates: [2026-11-05-network-entries-saved-to-settings-by-the-plugin]
+relates: [2026-11-05-network-entries-saved-to-settings-by-the-plugin, 2026-12-04-agent-sessions-tracked-through-a-hook-and-hole-settings-resolve]
 ---
 
 # Common day-to-day settings may be edited in the GUI, each through a narrow editor of one top-level key; libraries are the second

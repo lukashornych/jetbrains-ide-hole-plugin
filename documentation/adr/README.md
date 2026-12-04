@@ -33,6 +33,7 @@ filename date that disagrees with `date:`.
 
 | Date | Record | Kind | Status | Refs |
 |------|--------|------|--------|------|
+| 2026-12-04 | [Agent sessions are tracked through a SessionStart hook, with the agent's folder found from hole settings resolve behind a version gate](2026-12-04-agent-sessions-tracked-through-a-hook-and-hole-settings-resolve.md) | feature | accepted | — |
 | 2026-12-01 | [A favourite may store a project path; otherwise the location popup always opens, with an External section](2026-12-01-favourite-may-store-a-project-path.md) | feature | accepted | — |
 | 2026-11-12 | [Paths the agent wraps itself are joined by state kept in the path filter, linking only the continuation](2026-11-12-wrapped-paths-joined-by-filter-state.md) | fix | accepted | — |
 | 2026-11-11 | [The plugin interprets OSC 52 clipboard writes from the sandbox output itself, always on, never answering reads](2026-11-11-plugin-interprets-osc52-clipboard-writes.md) | feature | accepted | — |

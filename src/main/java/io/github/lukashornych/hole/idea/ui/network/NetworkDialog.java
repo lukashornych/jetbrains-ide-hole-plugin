@@ -14,9 +14,11 @@ import com.intellij.util.ui.JBUI;
 import com.intellij.util.ui.UIUtil;
 import io.github.lukashornych.hole.idea.hole.HoleModifyClient;
 import io.github.lukashornych.hole.idea.hole.HoleSettingsClient;
+import io.github.lukashornych.hole.idea.hole.SettingsEntries;
 import io.github.lukashornych.hole.idea.model.BlockedName;
 import io.github.lukashornych.hole.idea.model.NetworkEntry;
 import io.github.lukashornych.hole.idea.model.NetworkSetting;
+import io.github.lukashornych.hole.idea.ui.settings.ProfileSources;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -58,6 +60,8 @@ public final class NetworkDialog extends DialogWrapper {
 
     /** Hint for a selected entry of an agent. */
     static final String FROM_AGENT = "From an agent — cannot be removed";
+    /** Hint for a selected entry of the sandbox's profile; followed by the profile. */
+    static final String FROM_PROFILE = "From the ";
     /** Hint for a selected entry from settings that is in neither file at the top level. */
     static final String NOT_IN_FILES = "From settings, but not in the top level of either file (a profile?) — edit the file";
     /** Hint for a selected entry this window removed from the settings files while it stays in force. */
@@ -73,6 +77,8 @@ public final class NetworkDialog extends DialogWrapper {
     private final Map<NetworkSetting, Set<String>> removedFromSettings;
     private final boolean unrestricted;
     private final Runnable onRestart;
+    /** Resolves the sandbox's merged settings; blocking, {@code null} result when there is no profile source. */
+    private final Supplier<ProfileSources.View> profiles;
     private final JBLabel banner = new JBLabel();
     private final JButton restart = new JButton("Restart Sandbox");
     private final EntriesTab allowed;
@@ -92,6 +98,7 @@ public final class NetworkDialog extends DialogWrapper {
      * @param title        e.g. {@code Network · my-project · claude (k3x9a2)}
      * @param unrestricted the sandbox runs with `-u`: the allow list and the blocked names are read-only / empty
      * @param onRestart    restarts the sandbox (offered when it was started by an older Hole)
+     * @param profiles     resolves the sandbox's merged settings for the entries of its profile (blocking)
      */
     public NetworkDialog(
         @NotNull Project project,
@@ -100,9 +107,11 @@ public final class NetworkDialog extends DialogWrapper {
         @NotNull Map<NetworkSetting, Set<String>> removedFromSettings,
         @NotNull String title,
         boolean unrestricted,
-        @NotNull Runnable onRestart
+        @NotNull Runnable onRestart,
+        @NotNull Supplier<ProfileSources.View> profiles
     ) {
         super(project, true);
+        this.profiles = profiles;
         this.client = client;
         this.saver = saver;
         this.removedFromSettings = removedFromSettings;
@@ -333,6 +342,10 @@ public final class NetworkDialog extends DialogWrapper {
         if (rows.stream().anyMatch(NetworkTableModels.EntryRow::removed)) {
             return REMOVED_PENDING;
         }
+        final String profile = rows.stream().map(NetworkTableModels.EntryRow::profile).filter(java.util.Objects::nonNull).findFirst().orElse(null);
+        if (profile != null && rows.stream().allMatch(row -> row.profile() != null || row.removable())) {
+            return FROM_PROFILE + profile + " (or a profile it extends) — edit the settings file";
+        }
         if (rows.stream().anyMatch(row -> !row.removable())) {
             return NOT_IN_FILES;
         }
@@ -386,8 +399,11 @@ public final class NetworkDialog extends DialogWrapper {
         private final JButton remove = new JButton("Remove");
         private final JButton refresh = new JButton("Refresh");
         private final JBLabel hint = new JBLabel();
+        private final JBLabel savedFiles = new JBLabel(ProfileSources.SAVED_FILES_HINT);
         private final JPanel panel = new JPanel(new BorderLayout(0, JBUI.scale(4)));
         private final boolean readOnly;
+        /** The last load found unsaved settings documents. Written off the EDT, read on it after the load. */
+        private volatile boolean savedFilesHint;
 
         private EntriesTab(@NotNull NetworkSetting setting) {
             this.setting = setting;
@@ -404,7 +420,10 @@ public final class NetworkDialog extends DialogWrapper {
             buttons.add(this.refresh);
             final JPanel south = new JPanel();
             south.setLayout(new BoxLayout(south, BoxLayout.Y_AXIS));
+            this.savedFiles.setForeground(UIUtil.getContextHelpForeground());
+            this.savedFiles.setVisible(false);
             south.add(this.hint);
+            south.add(this.savedFiles);
             south.add(buttons);
             if (this.readOnly) {
                 final JBLabel note = new JBLabel(UNRESTRICTED);
@@ -419,6 +438,7 @@ public final class NetworkDialog extends DialogWrapper {
             this.table.getEmptyText().setText("Loading…");
             call(this::list, result -> {
                 this.model.set(result.value() == null ? List.of() : result.value());
+                this.savedFiles.setVisible(this.savedFilesHint);
             }, () -> this.table.getEmptyText().setText("No entries"));
         }
 
@@ -432,8 +452,14 @@ public final class NetworkDialog extends DialogWrapper {
                 return new HoleModifyClient.Result<>(null, listed.failure(), listed.message());
             }
             final Map<HoleSettingsClient.Scope, Set<String>> saved = NetworkDialog.this.saver.savedEntries(this.setting);
+            final ProfileSources.View view = NetworkDialog.this.profiles.get();
+            this.savedFilesHint = view != null && view.unsavedDocuments();
+            final Set<String> profileEntries = view == null ? Set.of()
+                : (this.setting == NetworkSetting.ALLOW ? view.settings().networkAllow() : view.settings().networkHostGatewayDomains())
+                    .stream().map(value -> SettingsEntries.canonical(this.setting, value)).collect(java.util.stream.Collectors.toSet());
             return new HoleModifyClient.Result<>(NetworkTableModels.EntryRow.of(
-                listed.value(), saved, NetworkDialog.this.removedFromSettings.get(this.setting)
+                listed.value(), saved, NetworkDialog.this.removedFromSettings.get(this.setting), profileEntries,
+                view == null ? null : view.sourceText()
             ), null, "");
         }
 

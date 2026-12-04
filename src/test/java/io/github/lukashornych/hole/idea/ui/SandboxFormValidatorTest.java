@@ -62,6 +62,6 @@ class SandboxFormValidatorTest {
     }
 
     private static FormChecks checks(String path, Path directory, boolean exists, Set<String> missing) {
-        return new FormChecks(path, directory, exists, Path.of("/home/.hole/settings.json"), true, null, missing, List.of(), List.of());
+        return new FormChecks(path, directory, exists, Path.of("/home/.hole/settings.json"), true, null, missing, List.of(), List.of(), false);
     }
 }

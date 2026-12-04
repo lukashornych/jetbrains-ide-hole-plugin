@@ -1,6 +1,7 @@
 package io.github.lukashornych.hole.idea.ui;
 
 import io.github.lukashornych.hole.idea.hole.HoleSettingsClient;
+import io.github.lukashornych.hole.idea.hole.HoleSettingsResolveClient;
 import io.github.lukashornych.hole.idea.hole.HoleSettingsLocator;
 import io.github.lukashornych.hole.idea.model.Library;
 import io.github.lukashornych.hole.idea.model.SandboxConfig;
@@ -58,7 +59,7 @@ class FormChecksTest {
         assertEquals(new HoleSettingsClient.SettingsFile(root.resolve(".hole/settings.json"), false), atRoot.projectSettings(),
             "a missing project file is reported with its path, so it can be created");
         assertEquals(List.of("research"), atRoot.profiles());
-        assertEquals(List.of("claude", "gemini", "codex", "aider"), atRoot.agents());
+        assertEquals(HoleSettingsLocator.BUILTIN_AGENTS, atRoot.agents(), "the keys of `agents` are no agent names");
 
         final FormChecks atWorktree = FormChecks.run(this.locator, this.settings, root, SandboxConfig.defaults().withProjectPath("../worktree"));
         assertEquals(new HoleSettingsClient.SettingsFile(worktree.resolve("settings.json"), true), atWorktree.projectSettings());
@@ -84,6 +85,36 @@ class FormChecksTest {
         assertEquals(this.home.resolve(".hole/settings.json"), checks.globalSettings());
         assertFalse(checks.globalSettingsExists());
         assertFalse(Files.exists(this.home.resolve(".hole")), "nothing is created");
+    }
+
+    @Test
+    void dockerInDockerFromTheResolvedSettingsLeavesTheConfigAlone() throws Exception {
+        final Path root = Files.createDirectories(this.temp.resolve("root")).toRealPath();
+        this.hole.environment().put("FAKE_HOLE_VERSION", "hole 2.8.0");
+        final Path resolved = Files.writeString(this.temp.resolve("resolved.json"), "{\"container\": {\"docker\": true}}");
+        this.hole.environment().put("FAKE_HOLE_RESOLVE_JSON", resolved.toString());
+        final HoleSettingsResolveClient resolver =
+            new HoleSettingsResolveClient(this.hole.executable().toString(), new CliRunner(this.hole::environment));
+        final SandboxConfig config = SandboxConfig.defaults().withProfile("docker");
+
+        final FormChecks checks = FormChecks.run(this.locator, this.settings, resolver, root, config);
+
+        assertTrue(checks.dockerBySettings());
+        assertFalse(config.withDocker(), "the config keeps the user's own value");
+        assertTrue(this.hole.calls().contains("settings resolve claude:docker " + root), this.hole.calls().toString());
+    }
+
+    @Test
+    void noDockerInDockerWithoutResolveOrWhenResolveFails() throws Exception {
+        final Path root = Files.createDirectories(this.temp.resolve("root")).toRealPath();
+        assertFalse(FormChecks.run(this.locator, this.settings, null, root, SandboxConfig.defaults()).dockerBySettings());
+
+        this.hole.environment().put("FAKE_HOLE_VERSION", "hole 2.8.0");
+        this.hole.environment().put("FAKE_HOLE_RESOLVE_EXIT", "1");
+        final HoleSettingsResolveClient resolver =
+            new HoleSettingsResolveClient(this.hole.executable().toString(), new CliRunner(this.hole::environment));
+        assertFalse(FormChecks.run(this.locator, this.settings, resolver, root, SandboxConfig.defaults()).dockerBySettings(),
+            "a failed resolve shows nothing in the form");
     }
 
     @Test

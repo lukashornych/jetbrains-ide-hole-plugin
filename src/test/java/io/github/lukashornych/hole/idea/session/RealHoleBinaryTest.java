@@ -32,6 +32,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 import static io.github.lukashornych.hole.idea.testutil.Waiting.waitUntil;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -160,5 +161,29 @@ class RealHoleBinaryTest {
             client.list(io.github.lukashornych.hole.idea.model.NetworkSetting.ALLOW).failure());
         assertEquals(io.github.lukashornych.hole.idea.hole.HoleModifyClient.ModifyFailure.NOT_RUNNING,
             client.listBlocked().failure());
+    }
+
+    @Test
+    void settingsResolveGivesTheMergedDocumentAndHolesErrors() throws IOException {
+        final HoleCapability capability = new HoleExecutable(this.binary::toString, this.runner).probe();
+        assumeTrue(capability.supportsResolve(), "Hole " + capability.version() + " has no `settings resolve`");
+        final io.github.lukashornych.hole.idea.hole.HoleSettingsResolveClient client =
+            new io.github.lukashornych.hole.idea.hole.HoleSettingsResolveClient(this.binary.toString(), this.runner);
+
+        final var empty = client.resolve("claude", this.project);
+        assertTrue(empty.isResolved(), empty.failure());
+        assertTrue(empty.settings().includes().isEmpty(), "no settings files");
+
+        Files.writeString(Files.createDirectories(this.home.resolve(".hole")).resolve("settings.json"), """
+            {"files": {"include": {"~/.claude": "~/.claude"}}, "profiles": {"work": {"container": {"docker": true}}}}
+            """);
+        final var work = client.resolve("claude:work", this.project);
+        assertTrue(work.isResolved(), work.failure());
+        assertEquals(Map.of("~/.claude", "~/.claude"), work.settings().includes(), "values as written");
+        assertTrue(work.settings().dockerByDefault(), "the profile is applied");
+
+        final var unknown = client.resolve("claude:no-such-profile", this.project);
+        assertFalse(unknown.isResolved());
+        assertFalse(unknown.failure().isBlank());
     }
 }

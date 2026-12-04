@@ -32,6 +32,8 @@ public record HoleVersion(int major, int minor, int patch, boolean development) 
 
     /** The first Hole release with `--instance-id`, `list --json`, `list --no-gc` and `settings get`. */
     public static final HoleVersion MINIMUM = new HoleVersion(2, 6, 0, false);
+    /** The first Hole release with `hole settings resolve`. */
+    public static final HoleVersion RESOLVE = new HoleVersion(2, 8, 0, false);
 
     /** Hole's `version.DevelopmentVersion` constant. */
     static final String DEVELOPMENT = "development";
@@ -74,16 +76,28 @@ public record HoleVersion(int major, int minor, int patch, boolean development) 
      * least {@link #MINIMUM}.
      */
     public boolean isAtLeastMinimum() {
+        return isAtLeast(MINIMUM);
+    }
+
+    /**
+     * Returns {@code true} when this Hole has `hole settings resolve`: a development build, or a version of at least
+     * {@link #RESOLVE}. A development build older than the command then fails the call with Hole's own message.
+     */
+    public boolean supportsResolve() {
+        return isAtLeast(RESOLVE);
+    }
+
+    private boolean isAtLeast(@NotNull HoleVersion required) {
         if (this.development) {
             return true;
         }
-        if (this.major != MINIMUM.major) {
-            return this.major > MINIMUM.major;
+        if (this.major != required.major) {
+            return this.major > required.major;
         }
-        if (this.minor != MINIMUM.minor) {
-            return this.minor > MINIMUM.minor;
+        if (this.minor != required.minor) {
+            return this.minor > required.minor;
         }
-        return this.patch >= MINIMUM.patch;
+        return this.patch >= required.patch;
     }
 
     @Override

@@ -267,4 +267,45 @@ class HoleCommandBuilderTest {
         org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class,
             () -> HoleCommandBuilder.modifyList(HOLE, "/work/acme", "BAD", "network.allow"));
     }
+
+    @Test
+    void settingsResolveTakesTheSpecAndThePathOnly() {
+        assertEquals(
+            List.of(HOLE, "settings", "resolve", "claude:research", "/work/demo"),
+            HoleCommandBuilder.settingsResolve(HOLE, "claude:research", "/work/demo")
+        );
+    }
+
+    @Test
+    void sessionHookIsMountedReadWriteAfterThePasteFolderAndItsArgumentsFollowTheUsers() {
+        final SandboxConfig config = SandboxConfig.defaults().withAgentArgs("--model opus");
+        final SessionHook hook = new SessionHook("/home/user/.hole/idea-session/" + ID,
+            List.of("--settings", "/tmp/hole-idea-session/claude-settings.json", "--resume", "3f2a"));
+        assertEquals(
+            List.of(HOLE, "start", "claude", ".", "--library", "/home/user/.hole/idea-paste/" + ID + ":/tmp/hole-idea-paste",
+                "--library", "/home/user/.hole/idea-session/" + ID + ":/tmp/hole-idea-session:rw",
+                "--instance-id", ID, "--", "--model", "opus",
+                "--settings", "/tmp/hole-idea-session/claude-settings.json", "--resume", "3f2a"),
+            HoleCommandBuilder.start(HOLE, config, ID, "/home/user/.hole/idea-paste/" + ID, hook)
+        );
+    }
+
+    @Test
+    void sessionHookAddsTheSeparatorWhenThereAreNoUserArguments() {
+        final SessionHook hook = new SessionHook("/s", List.of("-c", "hooks.SessionStart=[]"));
+        assertEquals(
+            List.of(HOLE, "start", "codex", ".", "--library", "/s:/tmp/hole-idea-session:rw", "--instance-id", ID,
+                "--", "-c", "hooks.SessionStart=[]"),
+            HoleCommandBuilder.start(HOLE, SandboxConfig.defaults().withAgent("codex").withImagePaste(false), ID, null, hook)
+        );
+    }
+
+    @Test
+    void sessionHookCommandStaysByteIdentical() {
+        // Codex trusts the hook by its hash: any change makes every user review it again
+        assertEquals(
+            "cat >> /tmp/hole-idea-session/events.jsonl; echo >> /tmp/hole-idea-session/events.jsonl",
+            HoleCommandBuilder.SESSION_HOOK_COMMAND
+        );
+    }
 }

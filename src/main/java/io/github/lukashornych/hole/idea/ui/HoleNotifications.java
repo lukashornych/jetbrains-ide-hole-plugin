@@ -8,6 +8,7 @@ import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.options.ShowSettingsUtil;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.ui.MessageDialogBuilder;
+import com.intellij.openapi.util.text.StringUtil;
 import io.github.lukashornych.hole.idea.hole.HoleCapability;
 import io.github.lukashornych.hole.idea.session.StartFailureNotifier;
 import org.jetbrains.annotations.NotNull;
@@ -71,6 +72,41 @@ public final class HoleNotifications implements StartFailureNotifier {
     public void restartFailed(@NotNull String reason) {
         notify("Hole sandbox could not be restarted",
             "The sandbox has stopped, and the new Hole process could not be started: " + reason, NotificationType.ERROR);
+    }
+
+    /**
+     * Shows Hole's message in the balloon only; nothing of it is logged, because it can quote a settings value.
+     */
+    @Override
+    public void resolveFailed(@NotNull String agentSpec, @NotNull String project, @NotNull String message, boolean restart) {
+        plain(restart ? "Hole sandbox not restarted" : "Hole sandbox not started",
+            StringUtil.escapeXmlEntities(SessionTrackingConsent.resolveFailed(agentSpec, project, message, restart)),
+            NotificationType.ERROR);
+    }
+
+    /**
+     * Session tracking needs a newer Hole: offers <i>Don't show again</i> and <i>I have updated</i>.
+     *
+     * @param dismiss  stores that the notice is not shown again
+     * @param recheck  probes Hole again (called on the EDT; must move off it)
+     */
+    public void olderHole(@NotNull Runnable dismiss, @NotNull Runnable recheck) {
+        final Notification notification = NotificationGroupManager.getInstance()
+            .getNotificationGroup(GROUP_ID)
+            .createNotification(SessionTrackingConsent.OLDER_HOLE_TITLE, SessionTrackingConsent.OLDER_HOLE_NOTICE,
+                NotificationType.INFORMATION);
+        notification.addAction(NotificationAction.createSimpleExpiring("Don't show again", dismiss));
+        notification.addAction(NotificationAction.createSimpleExpiring("I have updated", recheck));
+        notification.notify(this.project);
+    }
+
+    /**
+     * The answer to <i>I have updated</i>.
+     *
+     * @param message what the new probe found
+     */
+    public void olderHoleRechecked(@NotNull String message) {
+        plain(SessionTrackingConsent.OLDER_HOLE_TITLE, StringUtil.escapeXmlEntities(message), NotificationType.INFORMATION);
     }
 
     /**

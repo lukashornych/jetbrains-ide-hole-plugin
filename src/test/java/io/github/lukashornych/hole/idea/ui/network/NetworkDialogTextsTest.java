@@ -12,6 +12,7 @@ import java.util.Map;
 import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -83,6 +84,26 @@ class NetworkDialogTextsTest {
 
             Entries from settings stay in force until the sandbox restarts; closing this window offers the restart.""",
             NetworkDialog.removeQuestion(rows.subList(0, 2)));
+    }
+
+    @Test
+    void entriesOfTheProfileAreMarkedWithTheProfile() {
+        final List<NetworkTableModels.EntryRow> rows = NetworkTableModels.EntryRow.of(List.of(
+            new NetworkEntry("a.example.com:80,443", "settings"),
+            new NetworkEntry("b.example.com:80,443", "settings"),
+            new NetworkEntry("c.example.com:443", NetworkEntry.RUNTIME)
+        ), Map.of(HoleSettingsClient.Scope.GLOBAL, Set.of("b.example.com:80,443")), Set.of(),
+            Set.of("a.example.com:80,443", "b.example.com:80,443", "c.example.com:443"), "profile 'work'");
+
+        assertEquals("profile 'work'", rows.get(0).profile());
+        assertEquals("profile 'work'", rows.get(0).savedInText());
+        assertFalse(rows.get(0).removable());
+        assertEquals(null, rows.get(1).profile(), "in a file's top level");
+        assertEquals(null, rows.get(2).profile(), "a runtime entry");
+        assertEquals("From the profile 'work' (or a profile it extends) — edit the settings file", NetworkDialog.hint(rows.subList(0, 1)));
+        assertEquals(NetworkDialog.NOT_IN_FILES, NetworkDialog.hint(NetworkTableModels.EntryRow.of(
+            List.of(new NetworkEntry("x.example.com:80,443", "settings")), Map.of(), Set.of(), Set.of("a.example.com:80,443"),
+            "profile 'work'")), "in neither the files nor the profile's merged settings");
     }
 
     @Test

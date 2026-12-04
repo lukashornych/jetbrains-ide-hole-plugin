@@ -25,7 +25,9 @@ import com.intellij.util.ui.JBUI;
 import com.intellij.util.ui.UIUtil;
 import io.github.lukashornych.hole.idea.hole.HoleCommandBuilder;
 import io.github.lukashornych.hole.idea.hole.HoleExecutable;
+import io.github.lukashornych.hole.idea.hole.HoleCapability;
 import io.github.lukashornych.hole.idea.hole.HoleSettingsClient;
+import io.github.lukashornych.hole.idea.hole.HoleSettingsResolveClient;
 import io.github.lukashornych.hole.idea.hole.HoleSettingsLocator;
 import io.github.lukashornych.hole.idea.model.Library;
 import io.github.lukashornych.hole.idea.model.SandboxConfig;
@@ -79,7 +81,13 @@ final class SandboxForm implements Disposable {
     private final ComboBox<String> profile = new ComboBox<>(new DefaultComboBoxModel<>(new String[]{""}));
     private final ProjectPathCombo path;
     private final SettingsFileLinks links;
-    private final JBCheckBox withDocker = option("Docker-in-Docker sidecar", "--with-docker");
+    private static final String DOCKER_LABEL = "Docker-in-Docker sidecar";
+    private static final String DOCKER_FLAG = "--with-docker";
+    /** The hint of the Docker-in-Docker checkbox while the settings turn it on. */
+    static final String DOCKER_BY_SETTINGS_HINT = "enabled by the settings";
+    /** The note the command preview adds then. */
+    static final String DOCKER_BY_SETTINGS_NOTE = "(Docker-in-Docker enabled by the settings)";
+    private final JBCheckBox withDocker = option(DOCKER_LABEL, DOCKER_FLAG);
     private final JBCheckBox unrestricted = option("Unrestricted network", "-u");
     private final JBCheckBox trustProject = option("Trust project settings", "--trust-project");
     private final JBCheckBox dumpNetwork = option("Log network access on exit", "-n");
@@ -94,6 +102,10 @@ final class SandboxForm implements Disposable {
     private final JPanel panel;
 
     private FormChecks checks;
+    /** The settings turn Docker-in-Docker on: the checkbox shows it checked and fixed. */
+    private boolean dockerForced;
+    /** The user's own Docker-in-Docker value while {@link #dockerForced}; the config keeps it. */
+    private boolean dockerUserValue;
     private long checkSequence;
     private String previewInstanceId = "xxxxxx";
     private String executable = HOLE;
@@ -242,7 +254,11 @@ final class SandboxForm implements Disposable {
             this.path.setText(config.projectPath().isBlank() && this.pathMode == PathMode.REQUIRED
                 ? SandboxConfig.DEFAULT_PROJECT_PATH
                 : config.projectPath());
-            this.withDocker.setSelected(config.withDocker());
+            if (this.dockerForced) {
+                this.dockerUserValue = config.withDocker();
+            } else {
+                this.withDocker.setSelected(config.withDocker());
+            }
             this.unrestricted.setSelected(config.unrestrictedNetwork());
             this.trustProject.setSelected(config.trustProject());
             this.dumpNetwork.setSelected(config.dumpNetworkAccess());
@@ -274,7 +290,7 @@ final class SandboxForm implements Disposable {
             text(this.agent).trim(),
             text(this.profile).trim(),
             projectPath(this.pathMode, this.path.getText(), this.home),
-            this.withDocker.isSelected(),
+            this.dockerForced ? this.dockerUserValue : this.withDocker.isSelected(),
             this.unrestricted.isSelected(),
             this.trustProject.isSelected(),
             this.dumpNetwork.isSelected(),
@@ -404,8 +420,10 @@ final class SandboxForm implements Disposable {
     private void updatePreview() {
         final SandboxConfig config = effectiveConfig();
         final String paste = previewPasteDirectory(config);
-        this.startPreview.setText(command(() -> HoleCommandBuilder.start(this.executable, config, this.previewInstanceId, paste)));
-        this.debugPreview.setText(command(() -> HoleCommandBuilder.debug(this.executable, config, this.previewInstanceId, paste)));
+        // the preview stays the user's own command; Docker-in-Docker the settings turn on is only noted
+        final String forced = this.dockerForced && !config.withDocker() ? "  " + DOCKER_BY_SETTINGS_NOTE : "";
+        this.startPreview.setText(command(() -> HoleCommandBuilder.start(this.executable, config, this.previewInstanceId, paste)) + forced);
+        this.debugPreview.setText(command(() -> HoleCommandBuilder.debug(this.executable, config, this.previewInstanceId, paste)) + forced);
         this.startPreview.setCaretPosition(0);
         this.debugPreview.setCaretPosition(0);
     }
@@ -441,7 +459,11 @@ final class SandboxForm implements Disposable {
             final HoleSettingsClient settings = hole.locate()
                 .map(executable -> new HoleSettingsClient(executable.toString(), hole.runner()))
                 .orElse(null);
-            final FormChecks result = FormChecks.run(this.locator, settings, this.projectRoot, config);
+            final HoleCapability capability = hole.lastCapability();
+            final HoleSettingsResolveClient resolver = capability != null && capability.supportsResolve() && capability.executable() != null
+                ? new HoleSettingsResolveClient(capability.executable().toString(), hole.runner())
+                : null;
+            final FormChecks result = FormChecks.run(this.locator, settings, resolver, this.projectRoot, config);
             ApplicationManager.getApplication().invokeLater(() -> {
                 if (sequence == this.checkSequence) {
                     applyChecks(result);
@@ -452,6 +474,7 @@ final class SandboxForm implements Disposable {
 
     private void applyChecks(@NotNull FormChecks result) {
         this.checks = result;
+        applyDockerForced(result.dockerBySettings());
         this.links.show(
             result.globalSettings() == null ? null
                 : new HoleSettingsClient.SettingsFile(result.globalSettings(), result.globalSettingsExists()),
@@ -470,6 +493,34 @@ final class SandboxForm implements Disposable {
             this.loading = false;
         }
         this.onChange.run();
+    }
+
+    /**
+     * Shows Docker-in-Docker checked and fixed while the settings turn it on, and the user's own value again
+     * afterwards. The favourite and the command keep the user's value.
+     */
+    private void applyDockerForced(boolean forced) {
+        if (forced == this.dockerForced) {
+            return;
+        }
+        this.loading = true;
+        try {
+            if (forced) {
+                this.dockerUserValue = this.withDocker.isSelected();
+                this.dockerForced = true;
+                this.withDocker.setSelected(true);
+                this.withDocker.setEnabled(false);
+                this.withDocker.setText(optionText(DOCKER_LABEL, DOCKER_BY_SETTINGS_HINT, false));
+            } else {
+                this.dockerForced = false;
+                this.withDocker.setSelected(this.dockerUserValue);
+                this.withDocker.setEnabled(true);
+                this.withDocker.setText(optionText(DOCKER_LABEL, DOCKER_FLAG, true));
+            }
+        } finally {
+            this.loading = false;
+        }
+        updatePreview();
     }
 
     private void addLibraryRow(@NotNull Library library) {
@@ -543,9 +594,14 @@ final class SandboxForm implements Disposable {
 
     @NotNull
     private static JBCheckBox option(@NotNull String label, @NotNull String flag) {
-        final JBCheckBox box = new JBCheckBox("<html>" + label + "<br><small><code>" + flag + "</code></small></html>");
+        final JBCheckBox box = new JBCheckBox(optionText(label, flag, true));
         box.setOpaque(false);
         return box;
+    }
+
+    @NotNull
+    private static String optionText(@NotNull String label, @NotNull String hint, boolean code) {
+        return "<html>" + label + "<br><small>" + (code ? "<code>" + hint + "</code>" : hint) + "</small></html>";
     }
 
     @NotNull

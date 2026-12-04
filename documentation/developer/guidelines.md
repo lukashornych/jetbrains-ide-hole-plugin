@@ -7,7 +7,9 @@
   working in new IDE releases without a re-release. Compatibility is checked by `./gradlew verifyPlugin` and by
   running the tests with `-PplatformVersion` (see [development](development.md#testing-against-other-ide-versions)).
 - **Supported Hole:** 2.6.0 or newer. A feature that needs a newer Hole raises `HoleVersion.MINIMUM`, the version in
-  the README and the specification, in the same change.
+  the README and the specification, in the same change — unless the feature can be off with an older Hole: then it
+  gets its own version gate in `HoleVersion` and `HoleCapability` (like `RESOLVE`, 2.8.0, for session tracking and the
+  other `hole settings resolve` consumers), and every path behaves as before below it.
 
 ### Dependencies
 

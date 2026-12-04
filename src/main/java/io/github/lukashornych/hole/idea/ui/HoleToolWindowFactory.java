@@ -14,8 +14,11 @@ import io.github.lukashornych.hole.idea.hole.HoleCapability;
 import io.github.lukashornych.hole.idea.hole.HoleExecutable;
 import io.github.lukashornych.hole.idea.process.ShellEnvironment;
 import io.github.lukashornych.hole.idea.session.SandboxSessionManager;
+import io.github.lukashornych.hole.idea.storage.HolePluginSettings;
 import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
+
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Creates the bottom <b>Hole</b> tool window, in which each tab is one running sandbox. The tab strip ends with
@@ -32,6 +35,8 @@ public final class HoleToolWindowFactory implements ToolWindowFactory, DumbAware
     public static final String ID = "Hole";
 
     private static final Logger LOG = Logger.getInstance(HoleToolWindowFactory.class);
+    /** The notice that session tracking needs a newer Hole was shown in this IDE run (in any project). */
+    private static final AtomicBoolean OLDER_HOLE_NOTICE_SHOWN = new AtomicBoolean();
 
     @Override
     public void createToolWindowContent(@NotNull Project project, @NotNull ToolWindow toolWindow) {
@@ -60,11 +65,36 @@ public final class HoleToolWindowFactory implements ToolWindowFactory, DumbAware
             if (capability.status() == HoleCapability.Status.UNSUPPORTED && !project.isDisposed()) {
                 new HoleNotifications(project).cannotStart(capability);
             }
+            showOlderHoleNotice(project, capability);
             if (emptyState != null) {
                 // favourites are greyed out when Hole cannot start
                 ApplicationManager.getApplication().invokeLater(emptyState::render);
             }
         });
+    }
+
+    /**
+     * Tells once per IDE run that session tracking needs a newer Hole, unless the user chose <i>Don't show again</i>.
+     * <i>I have updated</i> probes Hole again; the probe cache is keyed by the executable's modification time, so a
+     * `hole update` is seen.
+     */
+    private static void showOlderHoleNotice(@NotNull Project project, @NotNull HoleCapability capability) {
+        final HolePluginSettings settings = HolePluginSettings.getInstance();
+        if (project.isDisposed()
+            || !SessionTrackingConsent.shouldShowOlderHoleNotice(capability, settings.isOlderHoleNoticeDismissed(), OLDER_HOLE_NOTICE_SHOWN.get())
+            || !OLDER_HOLE_NOTICE_SHOWN.compareAndSet(false, true)) {
+            return;
+        }
+        final HoleNotifications notifications = new HoleNotifications(project);
+        notifications.olderHole(
+            () -> settings.setOlderHoleNoticeDismissed(true),
+            () -> ApplicationManager.getApplication().executeOnPooledThread(() -> {
+                final HoleCapability probed = HoleExecutable.getInstance().probe();
+                if (!project.isDisposed()) {
+                    notifications.olderHoleRechecked(SessionTrackingConsent.recheckResult(probed));
+                }
+            })
+        );
     }
 
     /**

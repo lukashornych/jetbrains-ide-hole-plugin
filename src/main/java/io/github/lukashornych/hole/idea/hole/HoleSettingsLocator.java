@@ -10,7 +10,6 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -20,12 +19,12 @@ import java.util.function.Supplier;
 import java.util.regex.Pattern;
 
 /**
- * Resolves project paths typed in the dialog and offers the agent and profile names defined in Hole's settings files
- * as suggestions.
+ * Resolves project paths typed in the dialog and offers the built-in agents and the profile names defined in Hole's
+ * settings files as suggestions.
  *
  * <p>Where the settings files are is Hole's business: {@link HoleSettingsClient} asks Hole (`hole settings get`), and
- * this class reads the files at the paths Hole returned. Settings content is only read for the keys of `profiles` and
- * `agents`; it is never logged and never edited. Unreadable or malformed files contribute nothing. File access is
+ * this class reads the files at the paths Hole returned. Settings content is only read for the keys of `profiles`;
+ * it is never logged and never edited. Unreadable or malformed files contribute nothing. File access is
  * blocking; call off the EDT.</p>
  */
 public final class HoleSettingsLocator {
@@ -59,9 +58,9 @@ public final class HoleSettingsLocator {
             if (value.isEmpty() || value.equals(".")) {
                 path = ideProjectRoot;
             } else if (value.equals("~")) {
-                path = home(this.environment.get());
+                path = HolePaths.home(this.environment.get());
             } else if (value.startsWith("~/")) {
-                path = home(this.environment.get()).resolve(value.substring(2));
+                path = HolePaths.home(this.environment.get()).resolve(value.substring(2));
             } else {
                 path = ideProjectRoot.resolve(value);
             }
@@ -84,19 +83,15 @@ public final class HoleSettingsLocator {
     }
 
     /**
-     * Returns the agent names to offer: the built-in agents first, then further keys of `agents` in the given settings
-     * files (sorted).
+     * Returns the agent names to offer: the built-in agents. The keys of `agents` in the settings files only configure
+     * arguments, so they could offer a name Hole rejects and miss a real custom agent; the combo stays editable, and
+     * Hole reports a wrong agent at start.
      *
-     * @param settingsFiles the settings files Hole reported (global and project); missing files are skipped
+     * @param settingsFiles the settings files Hole reported (not read for agents)
      */
     @NotNull
     public List<String> agentNames(@NotNull List<Path> settingsFiles) {
-        final TreeSet<String> custom = new TreeSet<>();
-        settingsFiles.forEach(file -> custom.addAll(objectKeys(file, "agents")));
-        BUILTIN_AGENTS.forEach(custom::remove);
-        final List<String> names = new ArrayList<>(BUILTIN_AGENTS);
-        names.addAll(custom);
-        return List.copyOf(names);
+        return BUILTIN_AGENTS;
     }
 
     @NotNull
@@ -119,11 +114,5 @@ public final class HoleSettingsLocator {
             // unreadable or malformed settings are Hole's to report; they just give no suggestions here
             return List.of();
         }
-    }
-
-    @NotNull
-    private static Path home(@NotNull Map<String, String> env) {
-        final String home = env.get("HOME");
-        return Path.of(home != null && !home.isBlank() ? home : System.getProperty("user.home"));
     }
 }
