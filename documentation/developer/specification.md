@@ -511,7 +511,11 @@ Form fields:
   user's own value; the preview adds *(Docker-in-Docker enabled by the settings)*. A failed resolve shows nothing
   here.
 - **Libraries** – repeatable rows of host path and `:rw` flag (`--library PATH[:rw]`).
-- **Agent arguments** – free text passed after `--`.
+- **Agent arguments** – free text passed after `--`. For a builtin agent the plugin puts its own arguments before
+  them (the user's may start with a subcommand such as `exec`), unless the user already passes the same one: `codex`
+  gets `--no-alt-screen` (in its default full-screen mode Codex captures the mouse and opens a clicked file link in
+  its own side pane instead of the IDE editor). They show in the command preview, not in the field, and a debug
+  start leaves them out like the user's.
 - **Command preview** – read-only, shows both the *Start* and the *Debug* command exactly as they will be executed,
   updated live. The arguments of [session tracking](#agent-sessions) (the hook folder, `--settings`, `-c hooks…`,
   `--resume`) are not shown: whether a sandbox gets them is decided at start.

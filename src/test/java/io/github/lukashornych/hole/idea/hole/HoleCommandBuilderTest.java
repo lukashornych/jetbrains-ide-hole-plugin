@@ -142,6 +142,33 @@ class HoleCommandBuilderTest {
     }
 
     @Test
+    void codexGetsNoAltScreenSoClickedFileLinksReachTheIde() {
+        final SandboxConfig config = SandboxConfig.defaults().withAgent("codex");
+        assertEquals(
+            List.of(HOLE, "start", "codex", ".", "--instance-id", ID, "--", "--no-alt-screen"),
+            HoleCommandBuilder.start(HOLE, config, ID)
+        );
+        assertEquals(
+            List.of(HOLE, "start", "codex", ".", "-d", "--instance-id", ID),
+            HoleCommandBuilder.debug(HOLE, config, ID)
+        );
+    }
+
+    @Test
+    void builtinAgentArgsPrecedeUserArgsAndAreNotRepeated() {
+        final SandboxConfig config = SandboxConfig.defaults().withAgent(" codex ").withProfile("review");
+        // `codex exec x --no-alt-screen` is rejected, `codex --no-alt-screen exec x` is not
+        assertEquals(
+            List.of(HOLE, "start", "codex:review", ".", "--instance-id", ID, "--", "--no-alt-screen", "exec", "x"),
+            HoleCommandBuilder.start(HOLE, config.withAgentArgs("exec x"), ID)
+        );
+        assertEquals(
+            List.of(HOLE, "start", "codex:review", ".", "--instance-id", ID, "--", "-m", "o3", "--no-alt-screen"),
+            HoleCommandBuilder.start(HOLE, config.withAgentArgs("-m o3 --no-alt-screen"), ID)
+        );
+    }
+
+    @Test
     void projectPathIsPassedVerbatimIncludingSpaces() {
         final SandboxConfig config = SandboxConfig.defaults().withProjectPath("/Users/me/my project");
         assertEquals("/Users/me/my project", HoleCommandBuilder.start(HOLE, config, ID).get(3));
@@ -175,7 +202,7 @@ class HoleCommandBuilderTest {
                 "-n", "-r", "--update-agents", "-u", "--with-docker", "--trust-project",
                 "--library", "~/lib:rw",
                 "--instance-id", ID,
-                "--", "--full-auto"
+                "--", "--no-alt-screen", "--full-auto"
             ),
             HoleCommandBuilder.start(HOLE, config, ID)
         );
@@ -295,7 +322,7 @@ class HoleCommandBuilderTest {
         final SessionHook hook = new SessionHook("/s", List.of("-c", "hooks.SessionStart=[]"));
         assertEquals(
             List.of(HOLE, "start", "codex", ".", "--library", "/s:/tmp/hole-idea-session:rw", "--instance-id", ID,
-                "--", "-c", "hooks.SessionStart=[]"),
+                "--", "--no-alt-screen", "-c", "hooks.SessionStart=[]"),
             HoleCommandBuilder.start(HOLE, SandboxConfig.defaults().withAgent("codex").withImagePaste(false), ID, null, hook)
         );
     }

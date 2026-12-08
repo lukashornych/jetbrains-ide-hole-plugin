@@ -9,6 +9,7 @@ import org.jetbrains.annotations.Nullable;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 
 /**
  * Builds the argument lists of the Hole commands the plugin runs. Commands are always lists of arguments that are
@@ -26,6 +27,8 @@ import java.util.List;
  * together with arguments after `--`. The paste directory of the image paste is mounted read-only after the user's
  * libraries; the builder only formats it, creating it is up to the caller. The same holds for the session hook folder
  * ({@link SessionHook}), which is mounted read-write after it; its agent arguments follow the user's.</p>
+ *
+ * <p>Builtin agents may get {@linkplain #BUILTIN_AGENT_ARGS arguments of the plugin} before the user's ones.</p>
  */
 public final class HoleCommandBuilder {
 
@@ -42,6 +45,15 @@ public final class HoleCommandBuilder {
      */
     public static final String SESSION_HOOK_COMMAND =
         "cat >> " + SESSION_MOUNT + "/events.jsonl; echo >> " + SESSION_MOUNT + "/events.jsonl";
+    /**
+     * Arguments put before the user's agent arguments for a builtin agent; one the user already passes is not
+     * repeated. Before, not after: the user's arguments may start with a subcommand (`codex exec …`) that rejects
+     * the top-level options. Codex: its default full-screen mode captures the mouse, so a clicked file link opens in
+     * its own side pane instead of reaching the IDE terminal's link handling.
+     */
+    static final Map<String, List<String>> BUILTIN_AGENT_ARGS = Map.of(
+        "codex", List.of("--no-alt-screen")
+    );
 
     private HoleCommandBuilder() {
     }
@@ -365,7 +377,14 @@ public final class HoleCommandBuilder {
         command.add("--instance-id");
         command.add(instanceId);
         if (!debug) {
-            final List<String> agentArgs = new ArrayList<>(parseAgentArgs(config.agentArgs()));
+            final List<String> userArgs = parseAgentArgs(config.agentArgs());
+            final List<String> agentArgs = new ArrayList<>();
+            for (String builtin : BUILTIN_AGENT_ARGS.getOrDefault(config.agent().trim(), List.of())) {
+                if (!userArgs.contains(builtin)) {
+                    agentArgs.add(builtin);
+                }
+            }
+            agentArgs.addAll(userArgs);
             if (hook != null) {
                 agentArgs.addAll(hook.agentArguments());
             }

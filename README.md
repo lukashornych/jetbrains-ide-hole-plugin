@@ -44,8 +44,9 @@ network policy. This plugin gives Hole a home in the IDE:
   *Restart* continues the session the sandbox was running (opt-in per agent, Hole 2.8.0 or newer),
 - **copy to the clipboard** — `/copy` in Claude Code (and other programs that copy through OSC 52) puts the text into
   your clipboard,
-- clickable file paths in the agent's output, also when the agent wraps a long path over two lines or in a table,
-  and clean stopping of sandboxes when a tab or the IDE closes.
+- clickable file paths in the agent's output, also when the agent wraps a long path over two lines or in a table
+  (Codex is started with `--no-alt-screen`, so its file links open in the IDE instead of its own side pane), and
+  clean stopping of sandboxes when a tab or the IDE closes.
 
 The plugin does not replace Hole or change how it isolates the agent: it runs `hole` exactly as you would, and
 Hole's settings files remain the place to configure sandboxes — only a few day-to-day settings (allowed domains,
