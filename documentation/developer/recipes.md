@@ -29,14 +29,21 @@ Tests: `HoleCommandBuilderTest` (flag present, position, debug command), `Sandbo
 
 1. Check that Hole offers a **machine-readable** form of the command (`--json`, documented exit codes). If it does
    not, the change belongs in Hole first — the plugin does not parse human-readable output.
-2. Build the argument list in `hole/HoleCommandBuilder`.
-3. Add a client in `hole/` modelled on `HoleSettingsClient` or `HoleModifyClient`: it runs through
+2. If Hole added the command after `HoleVersion.MINIMUM`, decide whether the feature can be off with an older Hole.
+   If it can, add a version gate (`HoleVersion.RESOLVE` / `HoleCapability.supportsResolve()` are the example) and
+   call the command only behind it; never tell an older Hole apart by the exit code of a failed call. Otherwise raise
+   `HoleVersion.MINIMUM` (see [guidelines](guidelines.md#toolchain)). Make the fake `hole` answer like the older Hole
+   below the version.
+3. Build the argument list in `hole/HoleCommandBuilder`.
+4. Add a client in `hole/` modelled on `HoleSettingsClient` or `HoleModifyClient`: it runs through
    `process/CliRunner` with an explicit timeout, maps exit codes to typed failures and is documented as blocking.
    Parse JSON leniently (ignore unknown fields, default missing ones), like `HoleListParser`.
-4. Put new value types into `model/` as immutable records.
-5. Call the client off the EDT and apply the result on the EDT (see
+5. Put new value types into `model/` as immutable records.
+6. Call the client off the EDT and apply the result on the EDT (see
    [architecture](architecture.md#threading)).
-6. Never log the environment or secrets; log the command only when it cannot carry any.
+7. Never log the environment or secrets; log the command only when it cannot carry any. When the output itself can
+   hold secrets (like `settings resolve`), log neither stdout nor stderr, and do not pass a parser's exception
+   message on, because it can quote the content.
 
 Tests: a parser test with a sample under `src/test/resources/`, a client test against the fake `hole` (extend it,
 below), and a case in `RealHoleBinaryTest` that runs the command against a real Hole.

@@ -70,6 +70,23 @@ public final class SettingsDocuments {
     }
 
     /**
+     * Returns {@code true} when a settings file has unsaved changes in its IDE document: Hole reads the files on disk,
+     * so what it resolves differs from what this window reads.
+     */
+    public boolean hasUnsavedChanges() {
+        for (HoleSettingsClient.Scope scope : HoleSettingsClient.Scope.values()) {
+            final SettingsFileResolver.Result result = this.resolver.resolve(scope, this.projectDirectory, path -> false);
+            final VirtualFile file = result.openable() && result.path() != null
+                ? LocalFileSystem.getInstance().findFileByNioFile(result.path())
+                : null;
+            if (file != null && FileDocumentManager.getInstance().isFileModified(file)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
      * Changes a settings file.
      *
      * @param create   create a missing file first; otherwise a missing file changes nothing

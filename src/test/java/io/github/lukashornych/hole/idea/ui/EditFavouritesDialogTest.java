@@ -8,6 +8,8 @@ import org.junit.jupiter.api.Test;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertNull;
 
 /**
@@ -39,10 +41,29 @@ class EditFavouritesDialogTest {
     }
 
     @Test
-    void storedProjectPathCannotMakeAFavouriteInvalid() {
-        // a favourite has no project path: a `~user` path that the validator rejects is dropped with it
+    void configProjectPathCannotMakeAFavouriteInvalid() {
+        // the config of a favourite always holds `.`: a `~user` path in it is dropped
         final SandboxConfig tilde = SandboxConfig.defaults().withProjectPath("~bob/work");
         assertEquals(-1, EditFavouritesDialog.firstInvalid(List.of(new Favourite("Tilde", FavouriteScope.PROJECT, tilde))));
+    }
+
+    @Test
+    void storedProjectPathIsValidatedWhenNotEmpty() {
+        assertEquals(-1, EditFavouritesDialog.firstInvalid(List.of(VALID.withProjectPath("~/work/acme-cms"), VALID.withProjectPath("."),
+            VALID.withProjectPath(""))));
+        assertEquals(1, EditFavouritesDialog.firstInvalid(List.of(VALID, VALID.withProjectPath("~bob/work"))));
+    }
+
+    @Test
+    void copyKeepsTheStoredProjectPath() {
+        assertEquals("../acme-cms-worktree", VALID.withProjectPath("../acme-cms-worktree").withName("Research (copy)").projectPath());
+    }
+
+    @Test
+    void pathHintWarnsAboutRoamingOnlyForAllProjects() {
+        assertTrue(EditFavouritesDialog.pathHint(FavouriteScope.GLOBAL).contains("Settings Sync"));
+        assertFalse(EditFavouritesDialog.pathHint(FavouriteScope.PROJECT).contains("Settings Sync"));
+        assertTrue(EditFavouritesDialog.pathHint(FavouriteScope.PROJECT).contains("Empty: choose the project root"));
     }
 
     @Test

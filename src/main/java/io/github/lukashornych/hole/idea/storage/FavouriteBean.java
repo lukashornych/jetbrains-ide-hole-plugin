@@ -14,8 +14,9 @@ import java.util.Objects;
 
 /**
  * Persisted form of a {@link Favourite}. Mutable with a no-arg constructor, as the XML serializer requires; the scope
- * is not stored, because it follows from the file the bean is stored in. Neither is the project path (see
- * {@link Favourite}); the `projectPath` option of older versions is ignored on load.
+ * is not stored, because it follows from the file the bean is stored in. The favourite's own project path is stored
+ * as `fixedProjectPath`; the `projectPath` option written by versions before 2026-10-28 is ignored on load, because its
+ * values (stale worktree paths, the then-advised `.`) would silently skip the location popup.
  */
 @Data
 @NoArgsConstructor
@@ -34,6 +35,8 @@ public class FavouriteBean {
     private boolean imagePaste = true;
     private List<LibraryBean> libraries = new ArrayList<>();
     private String agentArgs = "";
+    /** Never rename to `projectPath`: that is the ignored legacy option. Empty: the location is chosen at start. */
+    private String fixedProjectPath = "";
 
     /**
      * Converts a favourite.
@@ -54,6 +57,7 @@ public class FavouriteBean {
         bean.imagePaste = config.imagePaste();
         bean.libraries = new ArrayList<>(config.libraries().stream().map(LibraryBean::of).toList());
         bean.agentArgs = config.agentArgs();
+        bean.fixedProjectPath = favourite.projectPath();
         return bean;
     }
 
@@ -72,7 +76,7 @@ public class FavouriteBean {
             SandboxConfig.DEFAULT_PROJECT_PATH,
             this.withDocker, this.unrestrictedNetwork, this.trustProject, this.dumpNetworkAccess, this.rebuild, this.updateAgents,
             this.imagePaste, libs, Objects.requireNonNullElse(this.agentArgs, "")
-        ));
+        ), Objects.requireNonNullElse(this.fixedProjectPath, ""));
     }
 
     /**

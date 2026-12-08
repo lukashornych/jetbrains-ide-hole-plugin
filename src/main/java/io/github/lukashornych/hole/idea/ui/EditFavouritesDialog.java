@@ -13,7 +13,6 @@ import com.intellij.ui.DocumentAdapter;
 import com.intellij.ui.JBSplitter;
 import com.intellij.ui.TitledSeparator;
 import com.intellij.ui.ToolbarDecorator;
-import com.intellij.ui.components.JBLabel;
 import com.intellij.ui.components.JBList;
 import com.intellij.ui.components.JBRadioButton;
 import com.intellij.ui.components.JBTextField;
@@ -44,8 +43,9 @@ import java.util.List;
 
 /**
  * <i>Edit Favourites</i>: the favourites on the left, grouped <i>This project</i> / <i>All projects</i>, with add,
- * remove and copy; on the right the name, where it is stored and the same form as <i>New Sandbox</i>. OK stores
- * project favourites in `.idea/hole.xml` and the others in the IDE settings.
+ * remove and copy; on the right the name, where it is stored and the same form as <i>New Sandbox</i>, whose project
+ * path is optional here (empty: the location is chosen at every start). OK stores project favourites in
+ * `.idea/hole.xml` and the others in the IDE settings.
  */
 public final class EditFavouritesDialog extends DialogWrapper {
 
@@ -71,7 +71,7 @@ public final class EditFavouritesDialog extends DialogWrapper {
         for (Favourite favourite : GlobalFavouritesService.all(project)) {
             this.model.add(new Entry(favourite));
         }
-        this.form = new SandboxForm(project, SandboxSessionManager.getInstance(project).projectRoot(), false, getDisposable(), () -> { });
+        this.form = new SandboxForm(project, SandboxSessionManager.getInstance(project).projectRoot(), SandboxForm.PathMode.OPTIONAL, getDisposable(), () -> { });
         final Entry added = toAdd == null ? null : new Entry(toAdd);
         if (added != null) {
             this.model.add(added);
@@ -157,13 +157,10 @@ public final class EditFavouritesDialog extends DialogWrapper {
             }
         });
 
-        final JBLabel hint = new JBLabel("The project path is chosen at start: the project root, or a git worktree of it when there is one.");
-        hint.setForeground(UIUtil.getContextHelpForeground());
         this.detail = new JPanel(new BorderLayout());
         this.detail.add(FormBuilder.createFormBuilder()
             .addLabeledComponent("Name:", this.name)
             .addLabeledComponent("Stored in:", scopePanel)
-            .addComponentToRightColumn(hint)
             .getPanel(), BorderLayout.NORTH);
         this.detail.add(this.form.component(), BorderLayout.CENTER);
         this.detail.setBorder(JBUI.Borders.emptyLeft(10));
@@ -226,11 +223,26 @@ public final class EditFavouritesDialog extends DialogWrapper {
     static int firstInvalid(@NotNull List<Favourite> favourites) {
         for (int i = 0; i < favourites.size(); i++) {
             final Favourite favourite = favourites.get(i);
-            if (favourite.name().isBlank() || !SandboxFormValidator.validate(favourite.config(), null).isEmpty()) {
+            // a stored path is kept as typed; `~/` is expanded only for the check (any home will do without file access)
+            final SandboxConfig checked = favourite.config().withProjectPath(SandboxForm.effectiveProjectPath(
+                SandboxForm.PathMode.OPTIONAL, favourite.projectPath(), System.getProperty("user.home")));
+            if (favourite.name().isBlank() || !SandboxFormValidator.validate(checked, null).isEmpty()) {
                 return i;
             }
         }
         return -1;
+    }
+
+    /**
+     * Returns the hint below the project path of a favourite stored in {@code scope}.
+     */
+    @NotNull
+    static String pathHint(@NotNull FavouriteScope scope) {
+        final String hint = "Empty: choose the project root, a git worktree or an external folder at every start. "
+            + "<code>.</code> is the IDE project root.";
+        return "<html>" + (scope == FavouriteScope.GLOBAL
+            ? hint + " An absolute path may not exist on your other machines (Settings Sync); then the location is asked."
+            : hint) + "</html>";
     }
 
     private void addEntry(@NotNull Entry entry) {
@@ -251,7 +263,8 @@ public final class EditFavouritesDialog extends DialogWrapper {
             if (entry != null) {
                 this.name.setText(entry.name);
                 (entry.scope == FavouriteScope.PROJECT ? this.projectScope : this.globalScope).setSelected(true);
-                this.form.setConfig(entry.config);
+                this.form.setConfig(entry.config.withProjectPath(entry.projectPath));
+                this.form.setProjectPathHint(pathHint(entry.scope));
             }
         } finally {
             this.loading = false;
@@ -266,6 +279,7 @@ public final class EditFavouritesDialog extends DialogWrapper {
         if (this.current != null) {
             this.current.name = this.name.getText().trim();
             this.current.config = this.form.getConfig();
+            this.current.projectPath = this.current.config.projectPath();
         }
     }
 
@@ -274,6 +288,7 @@ public final class EditFavouritesDialog extends DialogWrapper {
             return;
         }
         this.current.scope = this.projectScope.isSelected() ? FavouriteScope.PROJECT : FavouriteScope.GLOBAL;
+        this.form.setProjectPathHint(pathHint(this.current.scope));
         final Entry selected = this.current;
         this.loading = true;
         try {
@@ -342,22 +357,25 @@ public final class EditFavouritesDialog extends DialogWrapper {
     }
 
     /**
-     * Working copy of one favourite.
+     * Working copy of one favourite. The project path is kept apart, because a {@link Favourite}'s config always holds
+     * `.`.
      */
     private static final class Entry {
         private String name;
         private FavouriteScope scope;
         private SandboxConfig config;
+        private String projectPath;
 
         private Entry(@NotNull Favourite favourite) {
             this.name = favourite.name();
             this.scope = favourite.scope();
             this.config = favourite.config();
+            this.projectPath = favourite.projectPath();
         }
 
         @NotNull
         private Favourite toFavourite() {
-            return new Favourite(this.name, this.scope, this.config);
+            return new Favourite(this.name, this.scope, this.config, this.projectPath);
         }
     }
 }

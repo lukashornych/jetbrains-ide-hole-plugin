@@ -17,29 +17,49 @@ import java.util.Map;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 /**
- * A favourite starts in the project root unless the project has linked git worktrees; then they are offered after
- * <i>Project root</i>, without the worktree the project root is in.
+ * The location popup offers <i>Project root</i>, the linked git worktrees without the one the project root is in, then
+ * <i>Open External Folder…</i> and the recent external folders.
  */
 class StartLocationsTest {
 
     private static final Path ROOT = Path.of("/work/acme-cms");
-    private static final StartLocations.Location PROJECT_ROOT = new StartLocations.Location("Project root", ROOT.toString(), ".");
+    private static final StartLocations.Location PROJECT_ROOT = location(StartLocations.Kind.PROJECT_ROOT, "Project root", ROOT.toString(), ".");
+    private static final StartLocations.Location OPEN = location(StartLocations.Kind.OPEN_EXTERNAL, StartLocations.OPEN_EXTERNAL, "", "");
+    private static final String OPEN_LABEL = StartLocations.OPEN_EXTERNAL;
 
     @TempDir
     Path temp;
 
     @Test
-    void withoutWorktreesOnlyTheProjectRoot() {
-        assertEquals(List.of(PROJECT_ROOT), StartLocations.of(ROOT, List.of()));
-        assertEquals(List.of(PROJECT_ROOT), StartLocations.of(ROOT, List.of(branch("/work/acme-cms", "main"))));
+    void withoutWorktreesTheProjectRootAndOpenExternal() {
+        assertEquals(List.of(PROJECT_ROOT, OPEN), StartLocations.of(ROOT, List.of()));
+        assertEquals(List.of(PROJECT_ROOT, OPEN), StartLocations.of(ROOT, List.of(branch("/work/acme-cms", "main"))));
+    }
+
+    @Test
+    void recentExternalFoldersFollowOpenExternalInOrder() {
+        final List<StartLocations.Location> locations = StartLocations.of(ROOT, List.of(
+            branch("/work/acme-cms", "main"),
+            branch("/work/acme-cms-worktrees/fix", "fix")
+        ), List.of("/work/tools/my_lib", "/work/gone"), path -> !path.toString().equals("/work/gone"));
+        assertEquals(List.of(
+            PROJECT_ROOT,
+            location(StartLocations.Kind.WORKTREE, "fix", "/work/acme-cms-worktrees/fix", "/work/acme-cms-worktrees/fix"),
+            OPEN,
+            location(StartLocations.Kind.RECENT_EXTERNAL, "my_lib", "/work/tools/my_lib", "/work/tools/my_lib"),
+            new StartLocations.Location(StartLocations.Kind.RECENT_EXTERNAL, "gone", "/work/gone (not found)", "/work/gone", true)
+        ), locations);
+        assertEquals(List.of("Project root", "fix", OPEN_LABEL, "gone"),
+            labels(StartLocations.withoutRecent(locations, "/work/tools/my_lib")), "X removes the row");
     }
 
     @Test
     void linkedWorktreesFollowTheProjectRootInGitOrder() {
         assertEquals(List.of(
             PROJECT_ROOT,
-            new StartLocations.Location("feature/search", "/work/acme-cms-worktrees/search", "/work/acme-cms-worktrees/search"),
-            new StartLocations.Location("fix", "/work/acme-cms-worktrees/fix", "/work/acme-cms-worktrees/fix")
+            location(StartLocations.Kind.WORKTREE, "feature/search", "/work/acme-cms-worktrees/search", "/work/acme-cms-worktrees/search"),
+            location(StartLocations.Kind.WORKTREE, "fix", "/work/acme-cms-worktrees/fix", "/work/acme-cms-worktrees/fix"),
+            OPEN
         ), StartLocations.of(ROOT, List.of(
             branch("/work/acme-cms", "main"),
             branch("/work/acme-cms-worktrees/search", "feature/search"),
@@ -51,7 +71,7 @@ class StartLocationsTest {
     void bareRepositoryIsSkipped() {
         final Path root = Path.of("/work/acme-cms.git-worktrees/main");
         assertEquals(
-            List.of("Project root", "feature"),
+            List.of("Project root", "feature", OPEN_LABEL),
             labels(StartLocations.of(root, List.of(
                 new Worktree("/work/acme-cms.git", null, null, true, false, false, false),
                 branch("/work/acme-cms.git-worktrees/main", "main"),
@@ -64,8 +84,9 @@ class StartLocationsTest {
     void projectRootInALinkedWorktreeOffersTheMainOne() {
         final Path root = Path.of("/work/acme-cms-worktrees/search");
         assertEquals(List.of(
-            new StartLocations.Location("Project root", root.toString(), "."),
-            new StartLocations.Location("main", "/work/acme-cms", "/work/acme-cms")
+            location(StartLocations.Kind.PROJECT_ROOT, "Project root", root.toString(), "."),
+            location(StartLocations.Kind.WORKTREE, "main", "/work/acme-cms", "/work/acme-cms"),
+            OPEN
         ), StartLocations.of(root, List.of(
             branch("/work/acme-cms", "main"),
             branch("/work/acme-cms-worktrees/search", "feature/search")
@@ -75,13 +96,13 @@ class StartLocationsTest {
     @Test
     void projectRootInASubDirectoryOrNestedWorktree() {
         final List<Worktree> worktrees = List.of(branch("/work/acme-cms", "main"), branch("/work/acme-cms/.worktrees/search", "search"));
-        assertEquals(List.of("Project root", "search"), labels(StartLocations.of(Path.of("/work/acme-cms/module"), worktrees)));
-        assertEquals(List.of("Project root", "main"), labels(StartLocations.of(Path.of("/work/acme-cms/.worktrees/search/module"), worktrees)));
+        assertEquals(List.of("Project root", "search", OPEN_LABEL), labels(StartLocations.of(Path.of("/work/acme-cms/module"), worktrees)));
+        assertEquals(List.of("Project root", "main", OPEN_LABEL), labels(StartLocations.of(Path.of("/work/acme-cms/.worktrees/search/module"), worktrees)));
     }
 
     @Test
     void detachedWorktreeIsLabelledByItsFolder() {
-        assertEquals(List.of("Project root", "review"), labels(StartLocations.of(ROOT, List.of(
+        assertEquals(List.of("Project root", "review", OPEN_LABEL), labels(StartLocations.of(ROOT, List.of(
             branch("/work/acme-cms", "main"),
             new Worktree("/work/acme-cms-worktrees/review", "abc", null, false, true, false, false)
         ))));
@@ -96,14 +117,19 @@ class StartLocationsTest {
         git(repo, "add", "README");
         git(repo, "-c", "user.name=Test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false", "commit", "-q", "-m", "init");
         final WorktreeLister lister = new WorktreeLister(new CliRunner(StartLocationsTest::environment));
-        assertEquals(1, StartLocations.of(repo, lister.list(repo)).size(), "only the main worktree: nothing to choose");
+        assertEquals(List.of("Project root", OPEN_LABEL), labels(StartLocations.of(repo, lister.list(repo))),
+            "only the main worktree: no worktree section");
 
         final Path worktree = this.temp.resolve("wt-feature");
         git(repo, "worktree", "add", "-q", "-b", "feature", worktree.toString());
         final Path link = Files.createSymbolicLink(this.temp.resolve("link"), repo);
         final List<StartLocations.Location> locations = StartLocations.of(link, lister.list(link));
-        assertEquals(List.of("Project root", "feature"), labels(locations));
+        assertEquals(List.of("Project root", "feature", OPEN_LABEL), labels(locations));
         assertEquals(worktree.toRealPath().toString(), locations.get(1).projectPath());
+    }
+
+    private static StartLocations.Location location(StartLocations.Kind kind, String label, String secondary, String projectPath) {
+        return new StartLocations.Location(kind, label, secondary, projectPath, false);
     }
 
     private static Worktree branch(String path, String branch) {

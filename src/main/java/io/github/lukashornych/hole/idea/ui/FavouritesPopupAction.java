@@ -42,7 +42,7 @@ final class FavouritesPopupAction extends DumbAwareAction {
         }
         final Component component = e.getInputEvent() == null ? null : e.getInputEvent().getComponent();
         show(project, popup -> {
-            // also places the worktree popup, which may come up to 10 s later (`git worktree list`)
+            // also places the location popup, which may come up to 10 s later (`git worktree list`)
             if (component != null && component.isShowing()) {
                 popup.showUnderneathOf(component);
             } else {

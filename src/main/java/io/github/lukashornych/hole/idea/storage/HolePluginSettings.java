@@ -6,6 +6,8 @@ import com.intellij.openapi.components.RoamingType;
 import com.intellij.openapi.components.Service;
 import com.intellij.openapi.components.State;
 import com.intellij.openapi.components.Storage;
+import io.github.lukashornych.hole.idea.agent.AgentKind;
+import io.github.lukashornych.hole.idea.session.TrackingServices;
 import lombok.Data;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -15,11 +17,13 @@ import java.nio.file.Path;
 
 /**
  * Application-level plugin settings (<i>Settings › Tools › Hole</i>), stored in the IDE configuration
- * (`options/hole.xml`). Not roamed by Settings Sync, because the executable path is specific to the machine.
+ * (`options/hole.xml`). Not roamed by Settings Sync, because the executable path is specific to the machine, and so
+ * are the agents' folders that session tracking reads.
  */
 @Service(Service.Level.APP)
 @State(name = "HolePluginSettings", storages = @Storage(value = "hole.xml", roamingType = RoamingType.LOCAL))
-public final class HolePluginSettings implements PersistentStateComponent<HolePluginSettings.SettingsState> {
+public final class HolePluginSettings
+    implements PersistentStateComponent<HolePluginSettings.SettingsState>, TrackingServices.Preferences {
 
     private SettingsState state = new SettingsState();
 
@@ -59,6 +63,41 @@ public final class HolePluginSettings implements PersistentStateComponent<HolePl
     }
 
     /**
+     * Returns whether the sessions of an agent may be tracked, {@code null} when the user was not asked yet.
+     */
+    @Nullable
+    @Override
+    public Boolean sessionTracking(@NotNull AgentKind kind) {
+        return switch (kind) {
+            case CLAUDE -> this.state.getClaudeSessionTracking();
+            case CODEX -> this.state.getCodexSessionTracking();
+        };
+    }
+
+    /**
+     * Stores whether the sessions of an agent may be tracked.
+     */
+    @Override
+    public void setSessionTracking(@NotNull AgentKind kind, boolean track) {
+        switch (kind) {
+            case CLAUDE -> this.state.setClaudeSessionTracking(track);
+            case CODEX -> this.state.setCodexSessionTracking(track);
+        }
+    }
+
+    /**
+     * Returns {@code true} when the user chose <i>Don't show again</i> on the notice that session tracking needs a
+     * newer Hole.
+     */
+    public boolean isOlderHoleNoticeDismissed() {
+        return this.state.isOlderHoleNoticeDismissed();
+    }
+
+    public void setOlderHoleNoticeDismissed(boolean dismissed) {
+        this.state.setOlderHoleNoticeDismissed(dismissed);
+    }
+
+    /**
      * Validates a value typed into the settings page.
      *
      * @return an error message, or {@code null} when the value is blank (automatic detection), absolute, or starts
@@ -87,5 +126,11 @@ public final class HolePluginSettings implements PersistentStateComponent<HolePl
     public static class SettingsState {
         /** Path of the `hole` executable; empty for automatic detection. */
         private String holeExecutablePath = "";
+        /** Track Claude Code sessions; {@code null} until the user was asked. */
+        private Boolean claudeSessionTracking;
+        /** Track Codex sessions; {@code null} until the user was asked. */
+        private Boolean codexSessionTracking;
+        /** The notice that session tracking needs a newer Hole is not shown again. */
+        private boolean olderHoleNoticeDismissed;
     }
 }

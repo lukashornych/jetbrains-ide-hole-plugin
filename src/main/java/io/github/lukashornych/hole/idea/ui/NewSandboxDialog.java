@@ -4,6 +4,8 @@ import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.application.ModalityState;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.ui.DialogWrapper;
+import com.intellij.openapi.ui.MessageDialogBuilder;
+import com.intellij.openapi.ui.Messages;
 import com.intellij.openapi.ui.ValidationInfo;
 import io.github.lukashornych.hole.idea.hole.HoleCapability;
 import io.github.lukashornych.hole.idea.hole.HoleExecutable;
@@ -55,7 +57,7 @@ public final class NewSandboxDialog extends DialogWrapper {
         this.project = project;
         setTitle("New Sandbox");
         setOKButtonText("Start");
-        this.form = new SandboxForm(project, SandboxSessionManager.getInstance(project).projectRoot(), true, getDisposable(), () -> { });
+        this.form = new SandboxForm(project, SandboxSessionManager.getInstance(project).projectRoot(), SandboxForm.PathMode.REQUIRED, getDisposable(), () -> { });
         this.form.setConfig(SandboxConfig.defaults());
         this.form.setPreviewInstanceId(this.instanceId);
         init();
@@ -135,9 +137,34 @@ public final class NewSandboxDialog extends DialogWrapper {
         close(OK_EXIT_CODE);
     }
 
+    /**
+     * Asks whether the favourite keeps the typed project path, then opens Edit Favourites with the new favourite.
+     */
     private void saveAsFavourite() {
         final SandboxConfig config = this.form.getConfig();
-        new EditFavouritesDialog(this.project, new Favourite(config.agentSpec(), FavouriteScope.PROJECT, config)).show();
+        final String typed = this.form.typedProjectPath();
+        final String path = typed.isEmpty() ? SandboxConfig.DEFAULT_PROJECT_PATH : typed;
+        final int answer = MessageDialogBuilder.yesNoCancel("Save as Favourite", saveAsFavouriteQuestion(path))
+            .yesText("Store Path")
+            .noText("Choose at Start")
+            .cancelText("Cancel")
+            .show(getContentPanel());
+        if (answer == Messages.CANCEL) {
+            return;
+        }
+        new EditFavouritesDialog(this.project,
+            new Favourite(config.agentSpec(), FavouriteScope.PROJECT, config, answer == Messages.YES ? path : "")).show();
+    }
+
+    /**
+     * Returns the question of <i>Save as Favourite…</i>.
+     *
+     * @param path the project path as typed
+     */
+    @NotNull
+    static String saveAsFavouriteQuestion(@NotNull String path) {
+        return "Store the project path '" + path + "' in the favourite? It will always start there. Otherwise the location "
+            + "is chosen at every start.";
     }
 
     /**

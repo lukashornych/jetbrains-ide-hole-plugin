@@ -9,7 +9,7 @@ prs: []
 areas: [src/main/java/io/github/lukashornych/hole/idea/process, src/main/java/io/github/lukashornych/hole/idea/session, src/main/java/io/github/lukashornych/hole/idea/ui, src/test/resources/fake-shell]
 supersedes: []
 superseded-by: []
-relates: []
+relates: [2026-12-04-agent-sessions-tracked-through-a-hook-and-hole-settings-resolve]
 ---
 
 # The plugin reads the user's login-shell environment itself before every start, and does not start without it

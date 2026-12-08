@@ -18,13 +18,15 @@ import java.util.Map;
  * <p>`hole start` has the shape:</p>
  * <pre>
  * hole start agent[:profile] path [-d] [-n] [-r] [--update-agents] [-u] [--with-docker] [--trust-project]
- *      [--library PATH[:rw]]... [--library PASTE_DIR:/tmp/hole-idea-paste] --instance-id ID [-- agent args...]
+ *      [--library PATH[:rw]]... [--library PASTE_DIR:/tmp/hole-idea-paste]
+ *      [--library SESSION_DIR:/tmp/hole-idea-session:rw] --instance-id ID [-- agent args... [session args...]]
  * </pre>
  *
  * <p>The project path is passed verbatim, so `.` stays `.` and is resolved by Hole against the working directory
  * (the IDE project root). The debug variant adds `-d` and leaves out the agent arguments, because Hole refuses `-d`
  * together with arguments after `--`. The paste directory of the image paste is mounted read-only after the user's
- * libraries; the builder only formats it, creating it is up to the caller.</p>
+ * libraries; the builder only formats it, creating it is up to the caller. The same holds for the session hook folder
+ * ({@link SessionHook}), which is mounted read-write after it; its agent arguments follow the user's.</p>
  *
  * <p>Builtin agents may get {@linkplain #BUILTIN_AGENT_ARGS arguments of the plugin} before the user's ones.</p>
  */
@@ -34,6 +36,15 @@ public final class HoleCommandBuilder {
     public static final String AGENT_ARGS_SEPARATOR = "--";
     /** Container path of the paste directory: short, no spaces, and it does not reveal the host home path. */
     public static final String PASTE_MOUNT = "/tmp/hole-idea-paste";
+    /** Container path of the session hook folder of the attempt (read-write). */
+    public static final String SESSION_MOUNT = "/tmp/hole-idea-session";
+    /**
+     * The command of the agent's `SessionStart` hook: it appends the hook's JSON input as one line to the events file
+     * of the mounted session folder. Byte for byte the same on every start and in every release, because Codex trusts
+     * a hook by the hash of its definition and asks again after any change.
+     */
+    public static final String SESSION_HOOK_COMMAND =
+        "cat >> " + SESSION_MOUNT + "/events.jsonl; echo >> " + SESSION_MOUNT + "/events.jsonl";
     /**
      * Arguments put before the user's agent arguments for a builtin agent; one the user already passes is not
      * repeated. Before, not after: the user's arguments may start with a subcommand (`codex exec …`) that rejects
@@ -73,7 +84,26 @@ public final class HoleCommandBuilder {
     public static List<String> start(
         @NotNull String executable, @NotNull SandboxConfig config, @NotNull String instanceId, @Nullable String pasteDirectory
     ) {
-        return buildStart(executable, config, instanceId, pasteDirectory, false);
+        return buildStart(executable, config, instanceId, pasteDirectory, null, false);
+    }
+
+    /**
+     * Returns the `hole start` command that runs the agent, with the paste directory and the session hook folder
+     * mounted and the hook's agent arguments appended after the user's.
+     *
+     * @param executable     path of the `hole` binary (first element of the list)
+     * @param config         sandbox configuration
+     * @param instanceId     instance ID chosen by the plugin
+     * @param pasteDirectory host directory mounted read-only at {@link #PASTE_MOUNT}, {@code null} for none
+     * @param hook           session hook folder and its agent arguments, {@code null} for none
+     * @throws IllegalArgumentException when the agent is blank or the instance ID is malformed
+     */
+    @NotNull
+    public static List<String> start(
+        @NotNull String executable, @NotNull SandboxConfig config, @NotNull String instanceId, @Nullable String pasteDirectory,
+        @Nullable SessionHook hook
+    ) {
+        return buildStart(executable, config, instanceId, pasteDirectory, hook, false);
     }
 
     /**
@@ -102,7 +132,7 @@ public final class HoleCommandBuilder {
     public static List<String> debug(
         @NotNull String executable, @NotNull SandboxConfig config, @NotNull String instanceId, @Nullable String pasteDirectory
     ) {
-        return buildStart(executable, config, instanceId, pasteDirectory, true);
+        return buildStart(executable, config, instanceId, pasteDirectory, null, true);
     }
 
     /**
@@ -181,6 +211,21 @@ public final class HoleCommandBuilder {
     @NotNull
     public static List<String> settingsCreateProject(@NotNull String executable, @NotNull String projectDirectory) {
         return List.of(executable, "settings", "create", "project", projectDirectory);
+    }
+
+    /**
+     * Returns `hole settings resolve <agent[:profile]> <path>`: prints the merged settings `hole start` would run with
+     * as JSON. Takes no start options and no `--`, which Hole rejects.
+     *
+     * @param executable       path of the `hole` binary
+     * @param agentSpec        `agent` or `agent:profile`
+     * @param projectDirectory the project directory, resolved to an absolute path
+     */
+    @NotNull
+    public static List<String> settingsResolve(
+        @NotNull String executable, @NotNull String agentSpec, @NotNull String projectDirectory
+    ) {
+        return List.of(executable, "settings", "resolve", agentSpec, projectDirectory);
     }
 
     /**
@@ -276,6 +321,7 @@ public final class HoleCommandBuilder {
         @NotNull SandboxConfig config,
         @NotNull String instanceId,
         @Nullable String pasteDirectory,
+        @Nullable SessionHook hook,
         boolean debug
     ) {
         if (config.agent().isBlank()) {
@@ -324,6 +370,10 @@ public final class HoleCommandBuilder {
             command.add("--library");
             command.add(pasteDirectory + ":" + PASTE_MOUNT);
         }
+        if (hook != null && hook.hostFolder() != null && !debug) {
+            command.add("--library");
+            command.add(hook.hostFolder() + ":" + SESSION_MOUNT + ":rw");
+        }
         command.add("--instance-id");
         command.add(instanceId);
         if (!debug) {
@@ -335,6 +385,9 @@ public final class HoleCommandBuilder {
                 }
             }
             agentArgs.addAll(userArgs);
+            if (hook != null) {
+                agentArgs.addAll(hook.agentArguments());
+            }
             if (!agentArgs.isEmpty()) {
                 command.add(AGENT_ARGS_SEPARATOR);
                 command.addAll(agentArgs);

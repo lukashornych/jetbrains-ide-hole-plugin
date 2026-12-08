@@ -56,6 +56,8 @@ public final class HoleExecutable {
     private final Object cacheLock = new Object();
     /** Executable for which the probe succeeded. Guarded by {@link #cacheLock}. */
     private ProbeKey supportedKey;
+    /** The version that probe reported, kept with {@link #supportedKey}. Guarded by {@link #cacheLock}. */
+    private HoleVersion supportedVersion;
     /** Probe run in progress, shared by concurrent callers. Guarded by {@link #cacheLock}. */
     private CompletableFuture<HoleCapability> inFlight;
     /** Executable {@link #inFlight} probes. Guarded by {@link #cacheLock}. */
@@ -149,7 +151,7 @@ public final class HoleExecutable {
         final boolean owner;
         synchronized (this.cacheLock) {
             if (key.equals(this.supportedKey)) {
-                return remember(new HoleCapability(HoleCapability.Status.SUPPORTED, executable, ""));
+                return remember(new HoleCapability(HoleCapability.Status.SUPPORTED, executable, "", this.supportedVersion));
             }
             if (this.inFlight != null && key.equals(this.inFlightKey)) {
                 run = this.inFlight;
@@ -171,6 +173,7 @@ public final class HoleExecutable {
             synchronized (this.cacheLock) {
                 if (result.isSupported()) {
                     this.supportedKey = key;
+                    this.supportedVersion = result.version();
                 }
                 if (this.inFlight == run) {
                     this.inFlight = null;
@@ -227,12 +230,12 @@ public final class HoleExecutable {
         }
         if (!version.get().isAtLeastMinimum()) {
             LOG.info("Hole " + version.get() + " at " + executable + " is older than " + HoleVersion.MINIMUM);
-            return new HoleCapability(HoleCapability.Status.UNSUPPORTED, executable, UPDATE_NOTICE);
+            return new HoleCapability(HoleCapability.Status.UNSUPPORTED, executable, UPDATE_NOTICE, version.get());
         }
         if (version.get().development()) {
             LOG.info("Hole at " + executable + " is a development build; assuming it supports everything the plugin needs");
         }
-        return new HoleCapability(HoleCapability.Status.SUPPORTED, executable, "");
+        return new HoleCapability(HoleCapability.Status.SUPPORTED, executable, "", version.get());
     }
 
     /**

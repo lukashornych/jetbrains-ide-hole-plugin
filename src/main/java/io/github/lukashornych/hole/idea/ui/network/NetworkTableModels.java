@@ -43,8 +43,16 @@ final class NetworkTableModels {
      * @param entry   as Hole lists it
      * @param savedIn the settings files whose top-level setting contains it (canonically), in {@link HoleSettingsClient.Scope} order
      * @param removed in force from settings, but this window removed it from the files; the gateway keeps it until a restart
+     * @param profile the source text of the sandbox's profile (e.g. {@code profile 'work'}) when the entry is in its merged
+     *                settings but in neither file's top level, otherwise {@code null}
      */
-    record EntryRow(@NotNull NetworkEntry entry, @NotNull Set<HoleSettingsClient.Scope> savedIn, boolean removed) {
+    record EntryRow(
+        @NotNull NetworkEntry entry, @NotNull Set<HoleSettingsClient.Scope> savedIn, boolean removed, @Nullable String profile
+    ) {
+
+        EntryRow(@NotNull NetworkEntry entry, @NotNull Set<HoleSettingsClient.Scope> savedIn, boolean removed) {
+            this(entry, savedIn, removed, null);
+        }
 
         /** <i>Saved in</i> of an entry removed from the settings files that is in force until a restart. */
         static final String REMOVED = "removed — restart to apply";
@@ -67,6 +75,20 @@ final class NetworkTableModels {
         static List<EntryRow> of(
             @NotNull List<NetworkEntry> entries, @NotNull Map<HoleSettingsClient.Scope, Set<String>> saved, @NotNull Set<String> removed
         ) {
+            return of(entries, saved, removed, Set.of(), null);
+        }
+
+        /**
+         * Like {@link #of(List, Map, Set)}, and marks the entries that come from the sandbox's profile.
+         *
+         * @param profileEntries canonical entries of the setting in the merged settings of the sandbox's agent spec
+         * @param profile        the profile's source text, {@code null} when there is no profile source
+         */
+        @NotNull
+        static List<EntryRow> of(
+            @NotNull List<NetworkEntry> entries, @NotNull Map<HoleSettingsClient.Scope, Set<String>> saved, @NotNull Set<String> removed,
+            @NotNull Set<String> profileEntries, @Nullable String profile
+        ) {
             return entries.stream().map(entry -> {
                 final Set<HoleSettingsClient.Scope> scopes = EnumSet.noneOf(HoleSettingsClient.Scope.class);
                 saved.forEach((scope, values) -> {
@@ -75,7 +97,9 @@ final class NetworkTableModels {
                     }
                 });
                 final boolean pending = !entry.isRuntime() && scopes.isEmpty() && removed.contains(entry.entry());
-                return new EntryRow(entry, Collections.unmodifiableSet(scopes), pending);
+                final boolean fromProfile = profile != null && !entry.isRuntime() && scopes.isEmpty() && !pending
+                    && profileEntries.contains(entry.entry());
+                return new EntryRow(entry, Collections.unmodifiableSet(scopes), pending, fromProfile ? profile : null);
             }).toList();
         }
 
@@ -100,6 +124,9 @@ final class NetworkTableModels {
         String savedInText() {
             if (this.removed) {
                 return REMOVED;
+            }
+            if (this.profile != null) {
+                return this.profile;
             }
             return Arrays.stream(HoleSettingsClient.Scope.values()).filter(this.savedIn::contains)
                 .map(HoleSettingsClient.Scope::label).collect(Collectors.joining(", "));

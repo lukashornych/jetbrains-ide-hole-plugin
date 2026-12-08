@@ -60,7 +60,9 @@ in `.hole/settings.json` must be allowed for Gradle to resolve the platform. Det
 ## Constraints
 
 - Java 21 toolchain, Lombok, constructor injection; target IntelliJ 2025.2+ (`sinceBuild = 252`, no upper bound).
-- Supported Hole: 2.6.0 or newer (`hole list --json`, `--instance-id`, `hole settings get|create`, `hole modify`).
+- Supported Hole: 2.6.0 or newer (`hole list --json`, `--instance-id`, `hole settings get|create`, `hole modify`);
+  2.8.0 or newer for `hole settings resolve` (session tracking, settings errors before a tab, the other consumers),
+  gated by `HoleCapability.supportsResolve()` — everything behaves as before with an older Hole.
 - No internal, experimental or deprecated platform APIs (except the documented split opt-in in
   `HoleToolWindowFactory`); no new dependencies.
 - Code instrumentation is on: `@NotNull` parameters are checked at runtime, so null handling of persisted state
@@ -73,18 +75,21 @@ in `.hole/settings.json` must be allowed for Gradle to resolve the platform. Det
 
 ## Layout (`io.github.lukashornych.hole.idea`)
 
-- `hole` — Hole CLI clients (`version`, `list --json`, `settings get|create`, `modify`), settings file resolver,
-  command builder, metadata poller.
+- `hole` — Hole CLI clients (`version`, `list --json`, `settings get|create|resolve`, `modify`), settings file
+  resolver, command builder, Hole's path rules (`HolePaths`), metadata poller.
+- `agent` — session tracking of Claude Code and Codex: the agent's host folder from the resolved settings, the session
+  readers, agent-argument conflicts.
 - `process` — plain CLI runner and executable lookup.
 - `session` — sandbox lifecycle: PTY process (pty4j), signals to the process group, terminal connector, image paste
-  directories (`PasteDirectory`, `PasteStore`).
+  directories (`PasteDirectory`, `PasteStore`), session hook folders (`SessionHookFolder`) and the resume decision.
 - `storage` — persisted settings and favourites (application and project level).
 - `ui` — tool window (incl. the favourites start page), sandbox tabs, dialogs, settings page; `ui/network` — the
   runtime network window; `ui/library` — the Libraries window (`libraries` of the settings files); `ui/settings` —
   settings files edited through their IDE documents.
 - `model`, `git` — value records and `git worktree list` parsing.
 
-Tests use `src/test/resources/fake-hole/hole`, a shell script that mimics Hole 2.6.0 including `settings create` and
+Tests use `src/test/resources/fake-hole/hole`, a shell script that mimics Hole 2.6.0 (and 2.8.0's `settings resolve`)
+including `settings create` and
 `modify` (switches documented in its header). Prefer integration tests with it over mocks. Every bug fix comes with
 a regression test.
 

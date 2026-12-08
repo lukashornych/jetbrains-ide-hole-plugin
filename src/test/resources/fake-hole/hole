@@ -1,7 +1,7 @@
 #!/bin/sh
 # Fake `hole` CLI for the plugin tests. It implements just enough of Hole 2.6.0's
-# `hole start`, `hole list [--json] [--no-gc] [id]`, `hole settings get|create`, `hole modify` and `hole version` to
-# exercise the plugin
+# `hole start`, `hole list [--json] [--no-gc] [id]`, `hole settings get|create`, `hole modify` and `hole version`, and
+# of Hole 2.8.0's `hole settings resolve`, to exercise the plugin
 # without Docker. Error lines look like Hole's: `[ERROR] message`, coloured when stderr is a terminal.
 #
 # All state lives in $FAKE_HOLE_STATE_DIR (required):
@@ -41,6 +41,16 @@
 #                               e.g. `network.allow=api.example.com:443@settings;network.allow=x.example.org@agent:claude`
 #   FAKE_HOLE_BLOCKED=LIST      blocked names for `modify … list-blocked`, newest first: `;`-separated
 #                               `name|count|firstSeen|lastSeen`; names an allowed runtime entry covers are left out
+#   FAKE_HOLE_RESOLVE_JSON=FILE `settings resolve` prints the content of FILE (default: the content of
+#                               HOLE_SETTINGS_FILE when that is set, otherwise `{}`); it also writes an `[INFO]` line to
+#                               stderr on success, like Hole's logs. Only answered when FAKE_HOLE_VERSION is 2.8.0 or
+#                               newer (or `hole development`); an older version answers like Hole before 2.8.0
+#                               (`invalid settings subcommand 'resolve'`, exit 1)
+#   FAKE_HOLE_RESOLVE_EXIT=N    `settings resolve` fails with exit code N and FAKE_HOLE_RESOLVE_MESSAGE (default
+#                               `fake resolve failure`) as `[ERROR]` line, nothing on stdout
+#   FAKE_HOLE_SESSION_EVENT=LINE  `start` appends LINE to `events.jsonl` in the host folder of the `:rw` library mounted
+#                               at /tmp/hole-idea-session, right after the instance ID (like the agent's SessionStart
+#                               hook); nothing without such a library
 #   FAKE_HOLE_MODIFY_EXIT=N     every `modify` call fails with exit code N and FAKE_HOLE_MODIFY_MESSAGE (default
 #                               `fake modify failure`) as `[ERROR]` line, to simulate exits 2 / 3 / 4
 #
@@ -154,10 +164,53 @@ cmd_list() {
     exit 0
 }
 
+# resolve_supported: `settings resolve` exists from Hole 2.8.0
+resolve_supported() {
+    [ "$mode" = "old" ] && return 1
+    case "${FAKE_HOLE_VERSION:-hole 2.6.0}" in
+        "hole development"*) return 0 ;;
+        "hole 0."*|"hole 1."*|"hole 2."[0-7].*) return 1 ;;
+    esac
+    return 0
+}
+
+cmd_resolve() {
+    r_spec=""; r_path=""
+    for arg in "$@"; do
+        case "$arg" in
+            --) error "'resolve' takes no agent arguments"; exit 1 ;;
+            -*) error "unknown option '$arg'; run 'hole help' for usage"; exit 1 ;;
+            *)
+                if [ -z "$r_spec" ]; then r_spec="$arg"
+                elif [ -z "$r_path" ]; then r_path="$arg"
+                else error "unexpected argument '$arg'"; exit 1
+                fi ;;
+        esac
+    done
+    if [ -z "$r_spec" ] || [ -z "$r_path" ]; then error "usage: hole settings resolve <agent>[:<profile>] <path>"; exit 1; fi
+    if [ -n "${FAKE_HOLE_RESOLVE_EXIT:-}" ]; then
+        error "${FAKE_HOLE_RESOLVE_MESSAGE:-fake resolve failure}"
+        exit "$FAKE_HOLE_RESOLVE_EXIT"
+    fi
+    if ! (cd "$r_path" 2>/dev/null); then error "directory '$r_path' does not exist"; exit 1; fi
+    echo "[INFO] Resolving settings for $r_spec" >&2
+    if [ -n "${FAKE_HOLE_RESOLVE_JSON:-}" ]; then
+        cat "$FAKE_HOLE_RESOLVE_JSON"
+    elif [ -n "${HOLE_SETTINGS_FILE:-}" ]; then
+        cat "$HOLE_SETTINGS_FILE"
+    else
+        echo '{}'
+    fi
+    exit 0
+}
+
 cmd_settings() {
     subcommand="${1:-}"
     case "$subcommand" in
         get|create) ;;
+        resolve)
+            if resolve_supported; then shift; cmd_resolve "$@"; fi
+            error "invalid settings subcommand 'resolve'; expected create, open or get"; exit 1 ;;
         *) error "invalid settings subcommand '${1:-}'; expected create, open or get"; exit 1 ;;
     esac
     case "${2:-}" in
@@ -209,6 +262,7 @@ cmd_start() {
     path=""
     id=""
     debug=false; rebuild=false; unrestricted=false; dump=false; with_docker=false
+    session_dir=""
     while [ $# -gt 0 ]; do
         case "$1" in
             --) shift; break ;;
@@ -221,6 +275,7 @@ cmd_start() {
             --library)
                 shift
                 library="${1:-}"
+                case "$library" in *:/tmp/hole-idea-session:rw) session_dir="${library%%:*}" ;; esac
                 if [ "${FAKE_HOLE_REQUIRE_LIBRARIES:-}" = "1" ] && [ ! -d "${library%%:*}" ]; then
                     error "library '${library%%:*}' does not exist"
                     exit 1
@@ -287,6 +342,9 @@ cmd_start() {
     echo "Instance ID: $id"
     if [ -n "${FAKE_HOLE_PRINT_ENV:-}" ]; then
         echo "$FAKE_HOLE_PRINT_ENV=$(printenv "$FAKE_HOLE_PRINT_ENV" || true)"
+    fi
+    if [ -n "${FAKE_HOLE_SESSION_EVENT:-}" ] && [ -n "$session_dir" ]; then
+        printf '%s\n' "$FAKE_HOLE_SESSION_EVENT" >> "$session_dir/events.jsonl"
     fi
     if [ -n "${FAKE_HOLE_OSC52:-}" ]; then
         printf '\033]52;c;%s\007' "$(printf '%s' "$FAKE_HOLE_OSC52" | base64 | tr -d '\n')"
