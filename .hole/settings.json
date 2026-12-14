@@ -10,5 +10,15 @@
       "d2s4y8xcwt8bet.cloudfront.net",
       "artifacts-caching-proxy.aws.intellij.net"
     ]
+  },
+  "libraries": {
+    "$OSS_PROJECT_PATH/hole": {
+      "path": "$OSS_PROJECT_PATH/hole",
+      "readwrite": true
+    },
+    "$OSS_PROJECT_PATH/hole": {
+      "path": "$OSS_PROJECT_PATH/openidea-hole-plugin",
+      "readwrite": true
+    }
   }
 }
