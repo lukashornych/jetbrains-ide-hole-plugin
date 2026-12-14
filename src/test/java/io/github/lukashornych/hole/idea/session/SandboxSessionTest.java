@@ -200,7 +200,10 @@ class SandboxSessionTest {
             List.of("CLAUDE_CODE_DISABLE_MOUSE_CLICKS=1")
         ), "aaaaaa", recorder, this.background);
 
-        waitUntil(() -> session.snapshot().state() == SessionState.RUNNING, "retry runs");
+        // the taken ID is already RUNNING for the poller, so the state alone does not show the retry
+        waitUntil(() -> recorder.restarts.get() == 1, "process restarted");
+        waitUntil(() -> session.snapshot().state() == SessionState.RUNNING && session.snapshot().info() != null
+            && "bbbbbb".equals(session.snapshot().info().instanceId()), "retry runs");
         final List<String> starts = this.hole.calls().stream().filter(call -> call.startsWith("start ")).toList();
         assertEquals(2, starts.size(), starts.toString());
         for (String call : starts) {
