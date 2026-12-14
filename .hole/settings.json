@@ -1,4 +1,5 @@
 {
+  "$schema": "https://raw.githubusercontent.com/lukashornych/hole/main/assets/schema/settings.schema.json",
   "network": {
     "allow": [
       "*.gradle.org",
@@ -19,6 +20,43 @@
     "$OSS_PROJECT_PATH/openidea-hole-plugin": {
       "path": "$OSS_PROJECT_PATH/openidea-hole-plugin",
       "readwrite": true
+    }
+  },
+  "dependencies": [
+    "openjdk-21-jdk-headless",
+    "openjdk-25-jdk-headless"
+  ],
+  "profiles": {
+    "twin": {
+      "libraries": {
+        "$OSS_PROJECT_PATH/openidea": "$OSS_PROJECT_PATH/openidea"
+      },
+      "dependencies": [
+        "build-essential",
+        "pkg-config",
+        "ca-certificates",
+        "curl",
+        "xz-utils",
+        "git",
+        "cmake",
+        "clang"
+      ],
+      "hooks": {
+        "setup": [
+          {
+            "script": "$OSS_PROJECT_PATH/openidea-hole-plugin/.hole/setup.d/*.sh"
+          }
+        ]
+      },
+      "network": {
+        "allow": [
+          "index.crates.io",
+          "static.crates.io",
+          "crates.io",
+          "github.com",
+          "registry.npmjs.org"
+        ]
+      }
     }
   }
 }

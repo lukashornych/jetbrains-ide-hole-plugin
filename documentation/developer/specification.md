@@ -4,6 +4,11 @@ A JetBrains IDE (mainly IntelliJ IDEA) plugin for managing [Hole](https://github
 The plugin provides a convenient way to create, manage, and switch between sandboxes directly from within the IDE. It is a
 more convenient alternative to launching Hole manually in the built-in Terminal tool window.
 
+> **IntelliJ:** the [OpenIDEA plugin](https://github.com/lukashornych/openidea-hole-plugin) implements the same
+> behaviour; its specification follows this one chapter by chapter. Everything not marked is shared behaviour. A
+> paragraph that holds only for this plugin is followed by a note like this one; what one plugin has and the other
+> does not, and why, is listed in [parity](parity.md).
+
 This document is the source of truth for the plugin's behaviour; every behaviour change updates it in the same change.
 How the behaviour is implemented is described in [architecture](architecture.md).
 
@@ -332,9 +337,8 @@ once while the sandbox runs; *Cancel* keeps it running with the rows marked. Onc
 is asked: the window shows *The sandbox has exited: press Restart in the sandbox header to start it with the changed
 libraries.* The window closed by the sandbox tab asks nothing.
 
-*Libraries…* is enabled only while the sandbox runs until a sandbox that exited with an error can be restarted from
-its header (a separate change); until then the EXITED flow above applies only to a window opened while the sandbox
-was running, and the hint names a Restart that is not offered yet.
+*Libraries…* is enabled only while the sandbox runs; the EXITED flow above applies to a window opened while the
+sandbox was running.
 
 ### Agent sessions
 

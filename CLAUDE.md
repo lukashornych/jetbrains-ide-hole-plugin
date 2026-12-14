@@ -14,6 +14,17 @@ bundled Terminal plugin (jediterm, pty4j), Lombok, JUnit 5 (+ vintage engine for
 For questions about Hole itself, read its sources — a local checkout next to this repository (`../hole`) when there
 is one, otherwise [GitHub](https://github.com/lukashornych/hole). Never modify them.
 
+### Developing both plugins
+
+The [OpenIDEA plugin](https://github.com/lukashornych/openidea-hole-plugin) (`$OSS_PROJECT_PATH/openidea-hole-plugin`,
+mounted read-write) implements the same behaviour in Rust → WebAssembly with a Preact + TypeScript page; the two share
+no code. Features and fixes are developed for both with the `twin` skill (`.claude/skills/twin/`, identical in both
+repositories): it mirrors an analysis, a plan or a finished change into the sibling as business behaviour, plans both
+plugins at once, implements and reviews per plugin, and reports what is not in parity. What differs between the
+plugins, and why, is in [parity](documentation/developer/parity.md) (identical in both). Building the sibling needs the
+sandbox's `twin` Hole profile (`hole start claude:twin .`). Details:
+[guidelines — sibling plugin](documentation/developer/guidelines.md#sibling-plugin).
+
 ## Documentation
 
 Developer documentation lives in `documentation/developer/` — **read it before analyzing source code**; it covers

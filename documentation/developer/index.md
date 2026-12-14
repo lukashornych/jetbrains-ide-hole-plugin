@@ -16,7 +16,8 @@ Recommended for anyone (human or AI agent) new to the codebase:
 0. [Development environment](development.md) — prerequisites, build and test commands, the fake `hole` script,
    checks against a real Hole, running a sandbox IDE
 1. [Specification](specification.md) — the behaviour of the plugin: every window, dialog, action and lifecycle
-   rule. It is the source of truth for *what* the plugin does
+   rule. It is the source of truth for *what* the plugin does; [Parity](parity.md) lists what differs from the
+   OpenIDEA plugin and why
 2. [Architecture](architecture.md) — package layout, the sandbox session state machine, metadata polling,
    stopping through process groups, threading, persistence
 3. [Guidelines](guidelines.md) — toolchain, Java conventions, non-negotiable rules, logging, testing, git
