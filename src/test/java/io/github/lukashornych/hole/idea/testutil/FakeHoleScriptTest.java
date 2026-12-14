@@ -155,6 +155,41 @@ class FakeHoleScriptTest {
     }
 
     @Test
+    void startAcceptsEnvFromTwoNineAndRejectsItBefore() throws Exception {
+        this.hole.environment().put("FAKE_HOLE_EXIT_AFTER", "0.3");
+        final List<String> command = HoleCommandBuilder.start(this.hole.executable().toString(),
+            SandboxConfig.defaults().withImagePaste(false), "abc123", null, null, List.of("CLAUDE_CODE_DISABLE_MOUSE_CLICKS=1"));
+
+        this.hole.environment().put("FAKE_HOLE_VERSION", "hole 2.8.0");
+        final Process older = run(command);
+        assertTrue(older.waitFor(10, TimeUnit.SECONDS));
+        assertEquals(1, older.exitValue());
+        assertEquals("[ERROR] unknown option '--env'; run 'hole help' for usage\n",
+            new String(older.getErrorStream().readAllBytes(), StandardCharsets.UTF_8));
+
+        this.hole.environment().put("FAKE_HOLE_VERSION", "hole 2.9.0");
+        final Process supported = run(command);
+        assertTrue(supported.waitFor(10, TimeUnit.SECONDS));
+        assertEquals(0, supported.exitValue(), new String(supported.getErrorStream().readAllBytes(), StandardCharsets.UTF_8));
+
+        final Process reserved = run(HoleCommandBuilder.start(this.hole.executable().toString(),
+            SandboxConfig.defaults().withImagePaste(false), "abc124", null, null, List.of("DOCKER_HOST=x")));
+        assertTrue(reserved.waitFor(10, TimeUnit.SECONDS));
+        assertEquals(1, reserved.exitValue());
+        assertEquals("[ERROR] --env cannot set DOCKER_HOST: Hole sets it itself\n",
+            new String(reserved.getErrorStream().readAllBytes(), StandardCharsets.UTF_8));
+    }
+
+    private Process run(List<String> command) throws Exception {
+        final ProcessBuilder builder = new ProcessBuilder(command).directory(this.temp.toFile());
+        builder.environment().clear();
+        builder.environment().putAll(this.hole.environment());
+        final Process process = builder.start();
+        this.processes.add(process);
+        return process;
+    }
+
+    @Test
     void settingsResolveAnswersFromTwoEightAndLogsOnStderr() throws Exception {
         final CliRunner runner = new CliRunner(this.hole::environment);
         final List<String> command = HoleCommandBuilder.settingsResolve(this.hole.executable().toString(), "claude", this.temp.toString());

@@ -190,6 +190,25 @@ class SandboxSessionTest {
     }
 
     @Test
+    void duplicateIdRetryPassesTheSameAgentEnvironment() {
+        this.hole.environment().put("FAKE_HOLE_VERSION", "hole 2.9.0");
+        this.hole.putInstance("aaaaaa", "running");
+        this.nextIds.add("bbbbbb");
+        final Recorder recorder = new Recorder();
+        final SandboxSession session = start(new SandboxSession.Launch(
+            SandboxConfig.defaults(), false, this.hole.executable(), this.project, this.project, this.hole.environment(), null,
+            List.of("CLAUDE_CODE_DISABLE_MOUSE_CLICKS=1")
+        ), "aaaaaa", recorder, this.background);
+
+        waitUntil(() -> session.snapshot().state() == SessionState.RUNNING, "retry runs");
+        final List<String> starts = this.hole.calls().stream().filter(call -> call.startsWith("start ")).toList();
+        assertEquals(2, starts.size(), starts.toString());
+        for (String call : starts) {
+            assertTrue(call.contains("--env CLAUDE_CODE_DISABLE_MOUSE_CLICKS=1 --instance-id "), call);
+        }
+    }
+
+    @Test
     void leftoversOfAnAbandonedSandboxAreRetriedOnceWithNewId() {
         this.hole.putLeftovers("aaaaaa");
         this.nextIds.add("bbbbbb");
@@ -868,12 +887,18 @@ class SandboxSessionTest {
     private SandboxSession start(
         @NotNull SandboxConfig config, boolean debug, @NotNull String id, @NotNull Recorder recorder, @NotNull Executor background
     ) {
+        return start(new SandboxSession.Launch(
+            config, debug, this.hole.executable(), this.project, this.project, this.hole.environment()
+        ), id, recorder, background);
+    }
+
+    @NotNull
+    private SandboxSession start(
+        @NotNull SandboxSession.Launch launch, @NotNull String id, @NotNull Recorder recorder, @NotNull Executor background
+    ) {
         final SessionServices services = new SessionServices(
             new HoleTerminalRunner(), ProcessSignaller.PROCESS_GROUP, MetadataSource.of(this.poller),
             this::nextId, this.clock, background, this.pastes, this.clipboard
-        );
-        final SandboxSession.Launch launch = new SandboxSession.Launch(
-            config, debug, this.hole.executable(), this.project, this.project, this.hole.environment()
         );
         final SandboxSession session = new SandboxSession(launch, id, services, recorder);
         recorder.session = session;

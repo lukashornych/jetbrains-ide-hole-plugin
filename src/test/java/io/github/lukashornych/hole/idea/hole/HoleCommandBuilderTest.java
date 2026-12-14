@@ -5,6 +5,7 @@ import io.github.lukashornych.hole.idea.model.SandboxConfig;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
+import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -166,6 +167,32 @@ class HoleCommandBuilderTest {
             List.of(HOLE, "start", "codex:review", ".", "--instance-id", ID, "--", "-m", "o3", "--no-alt-screen"),
             HoleCommandBuilder.start(HOLE, config.withAgentArgs("-m o3 --no-alt-screen"), ID)
         );
+    }
+
+    @Test
+    void agentEnvironmentGoesBeforeTheInstanceIdAfterTheMountsAndAlsoToTheDebugShell() {
+        final SandboxConfig config = SandboxConfig.defaults().withImagePaste(false).withLibraries(List.of(new Library("/lib", false)));
+        final SessionHook hook = new SessionHook("/s", List.of("--settings", "/tmp/hole-idea-session/claude-settings.json"));
+        final List<String> environment = List.of("A=1", "B=x y");
+        assertEquals(
+            List.of(HOLE, "start", "claude", ".", "--library", "/lib", "--library", "/p:/tmp/hole-idea-paste",
+                "--library", "/s:/tmp/hole-idea-session:rw", "--env", "A=1", "--env", "B=x y", "--instance-id", ID,
+                "--", "--settings", "/tmp/hole-idea-session/claude-settings.json"),
+            HoleCommandBuilder.start(HOLE, config, ID, "/p", hook, environment)
+        );
+        assertEquals(
+            List.of(HOLE, "start", "claude", ".", "-d", "--library", "/lib", "--env", "A=1", "--env", "B=x y", "--instance-id", ID),
+            HoleCommandBuilder.debug(HOLE, config, ID, null, environment)
+        );
+    }
+
+    @Test
+    void claudeGetsTheMouseClicksVariableUnlessTheSettingsDefineIt() {
+        assertEquals(List.of("CLAUDE_CODE_DISABLE_MOUSE_CLICKS=1"), HoleCommandBuilder.builtinEnvironment("claude", Set.of()));
+        assertEquals(List.of("CLAUDE_CODE_DISABLE_MOUSE_CLICKS=1"), HoleCommandBuilder.builtinEnvironment(" claude ", Set.of("OTHER")));
+        assertEquals(List.of(), HoleCommandBuilder.builtinEnvironment("claude", Set.of("CLAUDE_CODE_DISABLE_MOUSE_CLICKS")));
+        assertEquals(List.of(), HoleCommandBuilder.builtinEnvironment("codex", Set.of()));
+        assertEquals(List.of(), HoleCommandBuilder.builtinEnvironment("my-agent", Set.of()));
     }
 
     @Test

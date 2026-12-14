@@ -23,7 +23,7 @@ than starting the sandbox with unrestricted network.
 ```bash
 ./gradlew test                  # all tests, against the fake `hole` script (no Docker needed)
 ./gradlew buildPlugin           # plugin ZIP in build/distributions/
-./gradlew runIde                # a sandbox IDE with the plugin installed
+./gradlew runIde                # a sandbox IDE (IntelliJ IDEA 2026.3) with the plugin installed
 ./gradlew verifyPlugin          # Plugin Verifier against the recommended IDEs (downloads several GB)
 scripts/generate-adr-index.sh   # regenerate the ADR index (--check only verifies it)
 ```
@@ -47,7 +47,8 @@ so that run uses a Java 25 toolchain — e.g. the IDE's bundled JBR via
 Almost every test that involves Hole runs against `src/test/resources/fake-hole/hole`, a POSIX shell script that
 implements just enough of Hole 2.6.0: `start`, `list [--json] [--no-gc] [id]`, `settings get|create`, `modify` and
 `version`, plus Hole 2.8.0's `settings resolve` (answered only when `FAKE_HOLE_VERSION` is 2.8.0 or newer; it prints
-`FAKE_HOLE_RESOLVE_JSON`, fails with `FAKE_HOLE_RESOLVE_EXIT`, and logs to stderr on success like Hole). Its state lives in `$FAKE_HOLE_STATE_DIR` (running instances as `hole list --json` objects, a call log,
+`FAKE_HOLE_RESOLVE_JSON`, fails with `FAKE_HOLE_RESOLVE_EXIT`, and logs to stderr on success like Hole) and Hole 2.9.0's
+`start --env KEY=VALUE` (rejected as an unknown option below 2.9.0). Its state lives in `$FAKE_HOLE_STATE_DIR` (running instances as `hole list --json` objects, a call log,
 recorded `modify` entries), and its behaviour is switched by environment variables (`FAKE_HOLE_MODE=old`,
 `FAKE_HOLE_START_EXIT`, `FAKE_HOLE_HANG`, `FAKE_HOLE_CHILD`, `FAKE_HOLE_SESSION_EVENT` — the agent's session hook
 writing into the mounted session folder —, …). The full list of switches is documented in the
@@ -104,7 +105,9 @@ fixtures (`src/test/resources/agent-sessions/`) are synthetic transcripts and ro
 
 ## Manual testing
 
-`./gradlew runIde` starts a sandbox IDE with the plugin. It finds `hole` the same way the installed plugin does
+`./gradlew runIde` starts a sandbox IDE with the plugin: a current IntelliJ IDEA (2026.3, `-PrunIdeVersion=<version>`
+for another), not the 2025.2 the plugin is built against — agents in the 2025.2 terminal behave differently (Claude
+Code's full-screen mouse wheel needs 2025.3+). The default `runIde` task is disabled and runs `runIdeCurrent`. It finds `hole` the same way the installed plugin does
 (*Settings › Tools › Hole*, then the `PATH` of the user's shell, then `~/.local/bin/hole`), so a locally built Hole
 can be tested by pointing the setting at its binary. Things worth checking by hand after UI changes: light and dark
 theme, a sandbox start and stop, restart from the header, the Network window, image paste with a screenshot on the

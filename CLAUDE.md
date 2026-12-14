@@ -46,7 +46,7 @@ implementation-plan content like phases, task lists or references to plans and a
 ```bash
 ./gradlew test                  # all tests (fake `hole` script, no Docker needed)
 ./gradlew buildPlugin           # ZIP in build/distributions/
-./gradlew runIde                # sandbox IDE with the plugin
+./gradlew runIde                # sandbox IDE (IntelliJ IDEA 2026.3, -PrunIdeVersion=…) with the plugin
 ./gradlew verifyPlugin          # Plugin Verifier against the recommended IDEs (downloads several GB)
 HOLE_REAL_BINARY=$(command -v hole) ./gradlew test --tests '*RealHoleBinaryTest'
                                 # opt-in checks against a real Hole (needs `docker`/`podman` CLI with compose on PATH)
@@ -62,7 +62,8 @@ in `.hole/settings.json` must be allowed for Gradle to resolve the platform. Det
 - Java 21 toolchain, Lombok, constructor injection; target IntelliJ 2025.2+ (`sinceBuild = 252`, no upper bound).
 - Supported Hole: 2.6.0 or newer (`hole list --json`, `--instance-id`, `hole settings get|create`, `hole modify`);
   2.8.0 or newer for `hole settings resolve` (session tracking, settings errors before a tab, the other consumers),
-  gated by `HoleCapability.supportsResolve()` — everything behaves as before with an older Hole.
+  gated by `HoleCapability.supportsResolve()`; 2.9.0 or newer for `hole start --env` (builtin
+  agent variables), gated by `HoleCapability.supportsEnv()` — everything behaves as before with an older Hole.
 - No internal, experimental or deprecated platform APIs (except the documented split opt-in in
   `HoleToolWindowFactory`); no new dependencies.
 - Code instrumentation is on: `@NotNull` parameters are checked at runtime, so null handling of persisted state
@@ -88,7 +89,7 @@ in `.hole/settings.json` must be allowed for Gradle to resolve the platform. Det
   settings files edited through their IDE documents.
 - `model`, `git` — value records and `git worktree list` parsing.
 
-Tests use `src/test/resources/fake-hole/hole`, a shell script that mimics Hole 2.6.0 (and 2.8.0's `settings resolve`)
+Tests use `src/test/resources/fake-hole/hole`, a shell script that mimics Hole 2.6.0 (and 2.8.0's `settings resolve`, 2.9.0's `start --env`)
 including `settings create` and
 `modify` (switches documented in its header). Prefer integration tests with it over mocks. Every bug fix comes with
 a regression test.

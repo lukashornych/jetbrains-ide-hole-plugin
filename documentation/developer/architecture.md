@@ -82,13 +82,16 @@ capability; a positive result is cached per executable path and modification tim
 `hole update` or a changed setting triggers a new probe, and negative results are not cached at all. The capability
 carries the version: `supportsResolve()` (Hole 2.8.0, or a development build) gates every consumer of
 `hole settings resolve`; a failed `resolve` is never interpreted, because an older Hole fails it with the exit code of
-invalid settings.
+invalid settings. `supportsEnv()` (Hole 2.9.0, or a development build) gates `hole start --env`, which an older Hole
+rejects as an unknown option.
 
 ## Resolved settings in the start flow
 
 `SandboxSessionManager.startInBackground` / `restartInBackground` run: shell environment → probe → (with
 `supportsResolve()`) `hole settings resolve` through the `TrackingServices.SettingsResolver` seam, with a `CliRunner`
-built on **the environment of this start** → session tracking → spawn. A failed resolve tells the user through
+built on **the environment of this start** → session tracking and the builtin agent variables
+(`HoleCommandBuilder.builtinEnvironment`, kept in `SandboxSession.Launch.agentEnvironment` for every attempt of the
+launch) → spawn. A failed resolve tells the user through
 `StartFailureNotifier.resolveFailed` and starts nothing (a restart leaves the running sandbox alone). The printed
 document (`model/ResolvedSettings`) can hold literal secrets: it is never logged, its `toString` prints no content,
 the client returns a fixed message instead of Gson's (which quotes content), and Hole's stderr reaches only the

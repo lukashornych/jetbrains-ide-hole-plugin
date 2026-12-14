@@ -1,7 +1,7 @@
 #!/bin/sh
 # Fake `hole` CLI for the plugin tests. It implements just enough of Hole 2.6.0's
 # `hole start`, `hole list [--json] [--no-gc] [id]`, `hole settings get|create`, `hole modify` and `hole version`, and
-# of Hole 2.8.0's `hole settings resolve`, to exercise the plugin
+# of Hole 2.8.0's `hole settings resolve` and of Hole 2.9.0's `hole start --env KEY=VALUE`, to exercise the plugin
 # without Docker. Error lines look like Hole's: `[ERROR] message`, coloured when stderr is a terminal.
 #
 # All state lives in $FAKE_HOLE_STATE_DIR (required):
@@ -51,6 +51,9 @@
 #   FAKE_HOLE_SESSION_EVENT=LINE  `start` appends LINE to `events.jsonl` in the host folder of the `:rw` library mounted
 #                               at /tmp/hole-idea-session, right after the instance ID (like the agent's SessionStart
 #                               hook); nothing without such a library
+#   (no switch)                 `start --env KEY=VALUE` is accepted only when FAKE_HOLE_VERSION is 2.9.0 or newer (or
+#                               `hole development`) and validated with Hole's messages (name pattern, the variables
+#                               Hole sets itself); an older version rejects it as an unknown option, like Hole
 #   FAKE_HOLE_MODIFY_EXIT=N     every `modify` call fails with exit code N and FAKE_HOLE_MODIFY_MESSAGE (default
 #                               `fake modify failure`) as `[ERROR]` line, to simulate exits 2 / 3 / 4
 #
@@ -174,6 +177,16 @@ resolve_supported() {
     return 0
 }
 
+# env_supported: `start --env` exists from Hole 2.9.0
+env_supported() {
+    [ "$mode" = "old" ] && return 1
+    case "${FAKE_HOLE_VERSION:-hole 2.6.0}" in
+        "hole development"*) return 0 ;;
+        "hole 0."*|"hole 1."*|"hole 2."[0-8].*) return 1 ;;
+    esac
+    return 0
+}
+
 cmd_resolve() {
     r_spec=""; r_path=""
     for arg in "$@"; do
@@ -283,6 +296,19 @@ cmd_start() {
             --instance-id)
                 if [ "$mode" = "old" ]; then error "unknown option '$1'; run 'hole help' for usage"; exit 1; fi
                 shift; id="${1:-}" ;;
+            --env)
+                if ! env_supported; then error "unknown option '$1'; run 'hole help' for usage"; exit 1; fi
+                shift
+                if [ $# -eq 0 ]; then error "--env needs a value: KEY=VALUE"; exit 1; fi
+                case "$1" in *=*) ;; *) error "--env needs KEY=VALUE, a value has no '='"; exit 1 ;; esac
+                env_key="${1%%=*}"
+                if ! printf '%s' "$env_key" | grep -Eq '^[A-Za-z_][A-Za-z0-9_]*$'; then
+                    error "invalid --env name '$env_key': use letters, digits and '_', not starting with a digit"; exit 1
+                fi
+                case "$env_key" in
+                    HOLE_GATEWAY_IP|HOLE_SANDBOX_NETWORK|HOLE_WORKTREES_DIR|HOLE_DOCKER_ROOTLESS|HOLE_DOCKER_CONTAINER|DOCKER_HOST|DOCKER_TLS_CERTDIR)
+                        error "--env cannot set $env_key: Hole sets it itself"; exit 1 ;;
+                esac ;;
             -*) error "unknown option '$1'; run 'hole help' for usage"; exit 1 ;;
             *)
                 if [ -z "$agent_spec" ]; then agent_spec="$1"

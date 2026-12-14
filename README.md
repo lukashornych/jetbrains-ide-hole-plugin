@@ -45,7 +45,8 @@ network policy. This plugin gives Hole a home in the IDE:
 - **copy to the clipboard** — `/copy` in Claude Code (and other programs that copy through OSC 52) puts the text into
   your clipboard,
 - clickable file paths in the agent's output, also when the agent wraps a long path over two lines or in a table
-  (Codex is started with `--no-alt-screen`, so its file links open in the IDE instead of its own side pane), and
+  (Codex is started with `--no-alt-screen` and, with Hole 2.9.0 or newer, Claude Code with
+  `CLAUDE_CODE_DISABLE_MOUSE_CLICKS=1`, so their file links open in the IDE instead of their own side pane), and
   clean stopping of sandboxes when a tab or the IDE closes.
 
 The plugin does not replace Hole or change how it isolates the agent: it runs `hole` exactly as you would, and
@@ -57,7 +58,9 @@ libraries) can also be changed from the IDE, and those edits keep everything els
 - IntelliJ IDEA 2025.2 or newer, or another JetBrains IDE built on the same platform (with the bundled Terminal
   plugin)
 - [Hole](https://github.com/lukashornych/hole#installation) **2.6.0 or newer** and what it needs (`docker` or
-  `podman` with compose); **2.8.0 or newer** for agent sessions and for Hole's settings errors before a tab opens
+  `podman` with compose); **2.8.0 or newer** for agent sessions and for Hole's settings errors before a tab opens;
+  **2.9.0 or newer** for Claude Code file links opening only in the IDE (with an older Hole, set
+  `"environment": {"CLAUDE_CODE_DISABLE_MOUSE_CLICKS": "1"}` in the Hole settings yourself)
 - an IDE running on macOS or Linux — the plugin signals Unix process groups and does not support IDEs on Windows
 
 ## Installation

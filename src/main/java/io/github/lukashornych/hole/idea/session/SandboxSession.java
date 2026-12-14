@@ -412,8 +412,9 @@ public final class SandboxSession {
         final PtyProcess process;
         try {
             final List<String> command = with.debug()
-                ? HoleCommandBuilder.debug(executable, with.config(), id, paste)
-                : HoleCommandBuilder.start(executable, with.config(), id, paste, sessionHook(kind, hookFolder, resume));
+                ? HoleCommandBuilder.debug(executable, with.config(), id, paste, with.agentEnvironment())
+                : HoleCommandBuilder.start(executable, with.config(), id, paste, sessionHook(kind, hookFolder, resume),
+                    with.agentEnvironment());
             process = this.services.runner().spawn(command, with.workingDirectory(), with.environment());
         } catch (IOException | RuntimeException e) {
             this.services.pastes().delete(pasteDirectory);
@@ -735,6 +736,8 @@ public final class SandboxSession {
      * @param projectDirectory {@code config.projectPath()} resolved against the project root (for titles)
      * @param environment      environment of the user's shell
      * @param tracking         session tracking of the launch, {@code null} when it is off
+     * @param agentEnvironment `KEY=VALUE` entries the start passes with `hole start --env`, decided once per launch so
+     *                         every attempt of it (duplicate-ID retries) passes the same
      */
     public record Launch(
         @NotNull SandboxConfig config,
@@ -743,11 +746,23 @@ public final class SandboxSession {
         @NotNull Path workingDirectory,
         @NotNull Path projectDirectory,
         @NotNull Map<String, String> environment,
-        @Nullable SessionTracking tracking
+        @Nullable SessionTracking tracking,
+        @NotNull List<String> agentEnvironment
     ) {
 
         public Launch {
             environment = Map.copyOf(environment);
+            agentEnvironment = List.copyOf(agentEnvironment);
+        }
+
+        /**
+         * A launch without variables for `--env`.
+         */
+        public Launch(
+            @NotNull SandboxConfig config, boolean debug, @NotNull Path executable, @NotNull Path workingDirectory,
+            @NotNull Path projectDirectory, @NotNull Map<String, String> environment, @Nullable SessionTracking tracking
+        ) {
+            this(config, debug, executable, workingDirectory, projectDirectory, environment, tracking, List.of());
         }
 
         /**
@@ -757,7 +772,7 @@ public final class SandboxSession {
             @NotNull SandboxConfig config, boolean debug, @NotNull Path executable, @NotNull Path workingDirectory,
             @NotNull Path projectDirectory, @NotNull Map<String, String> environment
         ) {
-            this(config, debug, executable, workingDirectory, projectDirectory, environment, null);
+            this(config, debug, executable, workingDirectory, projectDirectory, environment, null, List.of());
         }
 
         /**
