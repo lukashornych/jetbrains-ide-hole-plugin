@@ -185,6 +185,39 @@ class SandboxSessionManagerTrackingTest {
     }
 
     @Test
+    void claudeGetsTheBuiltinVariableWithAHoleThatHasEnvAlsoOnRestartAndInTheDebugShell() throws Exception {
+        this.hole.environment().put("FAKE_HOLE_VERSION", "hole 2.9.0");
+        final SandboxSession session = start(SandboxConfig.defaults(), false);
+        assertNotNull(session);
+        waitUntil(() -> session.snapshot().state() == SessionState.RUNNING, "running");
+        assertTrue(this.manager.restart(session, null).get(20, TimeUnit.SECONDS));
+        waitUntil(() -> startCalls().size() == 2, "restarted");
+        assertNotNull(start(SandboxConfig.defaults(), true));
+
+        assertEquals(3, startCalls().size());
+        for (String call : startCalls()) {
+            assertTrue(call.contains(" --env CLAUDE_CODE_DISABLE_MOUSE_CLICKS=1 --instance-id "), call);
+        }
+    }
+
+    @Test
+    void olderHoleGetsNoEnv() throws Exception {
+        assertNotNull(start(SandboxConfig.defaults(), false));
+        assertFalse(startCalls().get(0).contains("--env"), startCalls().toString());
+    }
+
+    @Test
+    void builtinVariableIsLeftOutForAnotherAgentOrWhenTheSettingsDefineIt() throws Exception {
+        this.hole.environment().put("FAKE_HOLE_VERSION", "hole 2.9.0");
+        assertNotNull(start(SandboxConfig.defaults().withAgent("codex"), false));
+        resolveTo("{\"environment\": {\"CLAUDE_CODE_DISABLE_MOUSE_CLICKS\": \"0\"}}");
+        assertNotNull(start(SandboxConfig.defaults(), false));
+
+        assertEquals(2, startCalls().size());
+        assertTrue(startCalls().stream().noneMatch(call -> call.contains("--env")), startCalls().toString());
+    }
+
+    @Test
     void failingResolveOnARestartLeavesTheSandboxRunning() throws Exception {
         final SandboxSession session = start(SandboxConfig.defaults(), false);
         waitUntil(() -> session.snapshot().state() == SessionState.RUNNING, "running");
@@ -354,8 +387,10 @@ class SandboxSessionManagerTrackingTest {
         assertTrue(this.manager.restart(first, null).get(20, TimeUnit.SECONDS));
         waitUntil(() -> startCalls().size() == 3, "restarted");
         assertTrue(startCalls().get(2).endsWith("--resume " + S1), startCalls().toString());
+        // the fake `hole` logs its call before the session installs the new launch
+        waitUntil(() -> first.launch().tracking() != null
+            && ResumePolicy.continueCurrent().equals(first.launch().tracking().policy()), "the restart's launch is installed");
         assertTrue(first.launch().tracksSession());
-        assertEquals(ResumePolicy.continueCurrent(), first.launch().tracking().policy());
     }
 
     @Test

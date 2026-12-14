@@ -36,6 +36,8 @@ import java.util.Set;
  * @param agents                 agent suggestions
  * @param profiles               profile suggestions
  * @param dockerBySettings       the settings turn the Docker-in-Docker sidecar on (`container.docker`)
+ * @param settingsVariables      the variables `environment` of the resolved settings defines, {@code null} when a
+ *                               start passes no `--env` (Hole without the option, no or a failed resolve)
  */
 public record FormChecks(
     @NotNull String projectPath,
@@ -47,10 +49,12 @@ public record FormChecks(
     @NotNull Set<String> missingLibraries,
     @NotNull List<String> agents,
     @NotNull List<String> profiles,
-    boolean dockerBySettings
+    boolean dockerBySettings,
+    @Nullable Set<String> settingsVariables
 ) {
 
     public FormChecks {
+        settingsVariables = settingsVariables == null ? null : Set.copyOf(settingsVariables);
         missingLibraries = Set.copyOf(missingLibraries);
         agents = List.copyOf(agents);
         profiles = List.copyOf(profiles);
@@ -66,7 +70,21 @@ public record FormChecks(
         @NotNull Path projectRoot,
         @NotNull SandboxConfig config
     ) {
-        return run(locator, settings, null, projectRoot, config);
+        return run(locator, settings, null, false, projectRoot, config);
+    }
+
+    /**
+     * Runs the checks for a Hole without `hole start --env`. Blocking; call off the EDT.
+     */
+    @NotNull
+    public static FormChecks run(
+        @NotNull HoleSettingsLocator locator,
+        @Nullable HoleSettingsClient settings,
+        @Nullable HoleSettingsResolveClient resolver,
+        @NotNull Path projectRoot,
+        @NotNull SandboxConfig config
+    ) {
+        return run(locator, settings, resolver, false, projectRoot, config);
     }
 
     /**
@@ -75,6 +93,7 @@ public record FormChecks(
      * @param locator     resolves paths and reads suggestions from settings files
      * @param settings    asks Hole for the settings files, {@code null} when Hole was not found (no links then)
      * @param resolver    resolves the merged settings, {@code null} when Hole has no `settings resolve`
+     * @param envSupported Hole has `hole start --env`
      * @param projectRoot the IDE project root
      * @param config      the form values
      */
@@ -83,6 +102,7 @@ public record FormChecks(
         @NotNull HoleSettingsLocator locator,
         @Nullable HoleSettingsClient settings,
         @Nullable HoleSettingsResolveClient resolver,
+        boolean envSupported,
         @NotNull Path projectRoot,
         @NotNull SandboxConfig config
     ) {
@@ -107,9 +127,13 @@ public record FormChecks(
             }
         }
         boolean dockerBySettings = false;
+        Set<String> settingsVariables = null;
         if (resolver != null && !config.agent().isBlank()) {
             final HoleSettingsResolveClient.Resolution resolution = resolver.resolve(config.agentSpec(), settingsBase);
             dockerBySettings = resolution.settings() != null && resolution.settings().dockerByDefault();
+            if (envSupported && resolution.settings() != null) {
+                settingsVariables = resolution.settings().environment().keySet();
+            }
         }
         return new FormChecks(
             config.projectPath(),
@@ -121,7 +145,8 @@ public record FormChecks(
             missing,
             locator.agentNames(existingFiles),
             locator.profileNames(existingFiles),
-            dockerBySettings
+            dockerBySettings,
+            settingsVariables
         );
     }
 }

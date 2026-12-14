@@ -34,6 +34,11 @@ public record HoleVersion(int major, int minor, int patch, boolean development) 
     public static final HoleVersion MINIMUM = new HoleVersion(2, 6, 0, false);
     /** The first Hole release with `hole settings resolve`. */
     public static final HoleVersion RESOLVE = new HoleVersion(2, 8, 0, false);
+    /**
+     * The first Hole release with `hole start --env KEY=VALUE` (named by Hole's README). An older Hole rejects the option
+     * and the start fails.
+     */
+    public static final HoleVersion ENV = new HoleVersion(2, 9, 0, false);
 
     /** Hole's `version.DevelopmentVersion` constant. */
     static final String DEVELOPMENT = "development";
@@ -85,6 +90,14 @@ public record HoleVersion(int major, int minor, int patch, boolean development) 
      */
     public boolean supportsResolve() {
         return isAtLeast(RESOLVE);
+    }
+
+    /**
+     * Returns {@code true} when this Hole has `hole start --env`: a development build, or a version of at least
+     * {@link #ENV}. A development build older than the option then fails every start that passes it.
+     */
+    public boolean supportsEnv() {
+        return isAtLeast(ENV);
     }
 
     private boolean isAtLeast(@NotNull HoleVersion required) {

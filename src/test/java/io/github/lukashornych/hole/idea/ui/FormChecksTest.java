@@ -105,6 +105,24 @@ class FormChecksTest {
     }
 
     @Test
+    void settingsVariablesAreKnownOnlyWithEnvSupportAndAResolve() throws Exception {
+        final Path root = Files.createDirectories(this.temp.resolve("root")).toRealPath();
+        this.hole.environment().put("FAKE_HOLE_VERSION", "hole 2.9.0");
+        final Path resolved = Files.writeString(this.temp.resolve("resolved.json"), "{\"environment\": {\"A\": \"1\"}}");
+        this.hole.environment().put("FAKE_HOLE_RESOLVE_JSON", resolved.toString());
+        final HoleSettingsResolveClient resolver =
+            new HoleSettingsResolveClient(this.hole.executable().toString(), new CliRunner(this.hole::environment));
+
+        assertEquals(Set.of("A"), FormChecks.run(this.locator, this.settings, resolver, true, root, SandboxConfig.defaults()).settingsVariables());
+        assertNull(FormChecks.run(this.locator, this.settings, resolver, false, root, SandboxConfig.defaults()).settingsVariables(),
+            "a Hole without --env");
+        assertNull(FormChecks.run(this.locator, this.settings, null, true, root, SandboxConfig.defaults()).settingsVariables());
+        this.hole.environment().put("FAKE_HOLE_RESOLVE_EXIT", "1");
+        assertNull(FormChecks.run(this.locator, this.settings, resolver, true, root, SandboxConfig.defaults()).settingsVariables(),
+            "a failed resolve");
+    }
+
+    @Test
     void noDockerInDockerWithoutResolveOrWhenResolveFails() throws Exception {
         final Path root = Files.createDirectories(this.temp.resolve("root")).toRealPath();
         assertFalse(FormChecks.run(this.locator, this.settings, null, root, SandboxConfig.defaults()).dockerBySettings());

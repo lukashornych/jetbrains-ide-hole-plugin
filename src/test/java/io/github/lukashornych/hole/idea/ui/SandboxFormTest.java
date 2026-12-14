@@ -5,6 +5,7 @@ import org.junit.jupiter.api.Test;
 
 import javax.swing.DefaultComboBoxModel;
 import java.util.List;
+import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -16,6 +17,20 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * may be empty, which has no project path problems.
  */
 class SandboxFormTest {
+
+    @Test
+    void previewShowsTheBuiltinVariablesOnlyOnceTheChecksKnowTheSettings() {
+        final SandboxConfig claude = SandboxConfig.defaults();
+        assertEquals(List.of(), SandboxForm.previewEnvironment(claude, null));
+        assertEquals(List.of(), SandboxForm.previewEnvironment(claude, checks(null)), "Hole without --env");
+        assertEquals(List.of("CLAUDE_CODE_DISABLE_MOUSE_CLICKS=1"), SandboxForm.previewEnvironment(claude, checks(Set.of())));
+        assertEquals(List.of(), SandboxForm.previewEnvironment(claude, checks(Set.of("CLAUDE_CODE_DISABLE_MOUSE_CLICKS"))));
+        assertEquals(List.of(), SandboxForm.previewEnvironment(claude.withAgent("codex"), checks(Set.of())));
+    }
+
+    private static FormChecks checks(Set<String> settingsVariables) {
+        return new FormChecks(".", null, false, null, false, null, Set.of(), List.of(), List.of(), false, settingsVariables);
+    }
 
     @Test
     void unchangedSuggestionsKeepTheModel() {

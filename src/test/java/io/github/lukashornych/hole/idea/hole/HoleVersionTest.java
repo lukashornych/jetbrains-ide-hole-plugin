@@ -62,6 +62,24 @@ class HoleVersionTest {
     }
 
     @Test
+    void envNeedsTwoNineOrADevelopmentBuild() {
+        assertFalse(HoleVersion.parse("hole 2.8.0").orElseThrow().supportsEnv());
+        assertFalse(HoleVersion.parse("hole 2.8.9 (go install)").orElseThrow().supportsEnv());
+        assertTrue(HoleVersion.parse("hole 2.9.0").orElseThrow().supportsEnv());
+        assertTrue(HoleVersion.parse("hole 3.0.0").orElseThrow().supportsEnv());
+        assertTrue(HoleVersion.parse("hole development").orElseThrow().supportsEnv());
+    }
+
+    @Test
+    void capabilitySupportsEnvOnlyWhenSupportedWithAKnownVersion() {
+        assertTrue(new HoleCapability(HoleCapability.Status.SUPPORTED, null, "", HoleVersion.ENV).supportsEnv());
+        assertFalse(new HoleCapability(HoleCapability.Status.SUPPORTED, null, "", HoleVersion.RESOLVE).supportsEnv());
+        assertFalse(new HoleCapability(HoleCapability.Status.SUPPORTED, null, "").supportsEnv());
+        assertFalse(new HoleCapability(HoleCapability.Status.UNAVAILABLE, null, "", HoleVersion.ENV).supportsEnv());
+        assertFalse(new HoleCapability(HoleCapability.Status.UNSUPPORTED, null, "", HoleVersion.ENV).supportsEnv());
+    }
+
+    @Test
     void capabilitySupportsResolveOnlyWhenSupportedWithAKnownVersion() {
         final HoleVersion recent = HoleVersion.RESOLVE;
         final HoleVersion old = HoleVersion.MINIMUM;

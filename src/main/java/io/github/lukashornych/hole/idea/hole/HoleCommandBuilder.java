@@ -10,6 +10,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * Builds the argument lists of the Hole commands the plugin runs. Commands are always lists of arguments that are
@@ -19,7 +20,8 @@ import java.util.Map;
  * <pre>
  * hole start agent[:profile] path [-d] [-n] [-r] [--update-agents] [-u] [--with-docker] [--trust-project]
  *      [--library PATH[:rw]]... [--library PASTE_DIR:/tmp/hole-idea-paste]
- *      [--library SESSION_DIR:/tmp/hole-idea-session:rw] --instance-id ID [-- agent args... [session args...]]
+ *      [--library SESSION_DIR:/tmp/hole-idea-session:rw] [--env KEY=VALUE]... --instance-id ID
+ *      [-- [builtin args...] agent args... [session args...]]
  * </pre>
  *
  * <p>The project path is passed verbatim, so `.` stays `.` and is resolved by Hole against the working directory
@@ -28,7 +30,8 @@ import java.util.Map;
  * libraries; the builder only formats it, creating it is up to the caller. The same holds for the session hook folder
  * ({@link SessionHook}), which is mounted read-write after it; its agent arguments follow the user's.</p>
  *
- * <p>Builtin agents may get {@linkplain #BUILTIN_AGENT_ARGS arguments of the plugin} before the user's ones.</p>
+ * <p>Builtin agents may get {@linkplain #BUILTIN_AGENT_ARGS arguments of the plugin} before the user's ones, and
+ * {@linkplain #BUILTIN_AGENT_ENV variables} the caller passes with `--env` (start and debug shell alike).</p>
  */
 public final class HoleCommandBuilder {
 
@@ -53,6 +56,14 @@ public final class HoleCommandBuilder {
      */
     static final Map<String, List<String>> BUILTIN_AGENT_ARGS = Map.of(
         "codex", List.of("--no-alt-screen")
+    );
+    /**
+     * Variables passed with `--env` for a builtin agent, unless the settings' `environment` defines the variable.
+     * Claude Code: in `scroll` mouse mode its full-screen renderer keeps the wheel but ignores clicks, so a clicked file
+     * link reaches the IDE terminal instead of opening in its own side pane (an undocumented variable).
+     */
+    static final Map<String, Map<String, String>> BUILTIN_AGENT_ENV = Map.of(
+        "claude", Map.of("CLAUDE_CODE_DISABLE_MOUSE_CLICKS", "1")
     );
 
     private HoleCommandBuilder() {
@@ -84,7 +95,7 @@ public final class HoleCommandBuilder {
     public static List<String> start(
         @NotNull String executable, @NotNull SandboxConfig config, @NotNull String instanceId, @Nullable String pasteDirectory
     ) {
-        return buildStart(executable, config, instanceId, pasteDirectory, null, false);
+        return buildStart(executable, config, instanceId, pasteDirectory, null, List.of(), false);
     }
 
     /**
@@ -103,7 +114,27 @@ public final class HoleCommandBuilder {
         @NotNull String executable, @NotNull SandboxConfig config, @NotNull String instanceId, @Nullable String pasteDirectory,
         @Nullable SessionHook hook
     ) {
-        return buildStart(executable, config, instanceId, pasteDirectory, hook, false);
+        return buildStart(executable, config, instanceId, pasteDirectory, hook, List.of(), false);
+    }
+
+    /**
+     * Returns the `hole start` command that runs the agent, with the paste directory and the session hook folder
+     * mounted, the hook's agent arguments appended after the user's and the variables passed with `--env`.
+     *
+     * @param executable     path of the `hole` binary (first element of the list)
+     * @param config         sandbox configuration
+     * @param instanceId     instance ID chosen by the plugin
+     * @param pasteDirectory host directory mounted read-only at {@link #PASTE_MOUNT}, {@code null} for none
+     * @param hook           session hook folder and its agent arguments, {@code null} for none
+     * @param environment    `KEY=VALUE` entries for `--env`, see {@link #builtinEnvironment}
+     * @throws IllegalArgumentException when the agent is blank or the instance ID is malformed
+     */
+    @NotNull
+    public static List<String> start(
+        @NotNull String executable, @NotNull SandboxConfig config, @NotNull String instanceId, @Nullable String pasteDirectory,
+        @Nullable SessionHook hook, @NotNull List<String> environment
+    ) {
+        return buildStart(executable, config, instanceId, pasteDirectory, hook, environment, false);
     }
 
     /**
@@ -132,7 +163,42 @@ public final class HoleCommandBuilder {
     public static List<String> debug(
         @NotNull String executable, @NotNull SandboxConfig config, @NotNull String instanceId, @Nullable String pasteDirectory
     ) {
-        return buildStart(executable, config, instanceId, pasteDirectory, null, true);
+        return buildStart(executable, config, instanceId, pasteDirectory, null, List.of(), true);
+    }
+
+    /**
+     * Returns the `hole start -d` command with the paste directory mounted and the variables passed with `--env` (the
+     * debug shell gets them too). Agent arguments are left out.
+     *
+     * @param executable     path of the `hole` binary (first element of the list)
+     * @param config         sandbox configuration
+     * @param instanceId     instance ID chosen by the plugin
+     * @param pasteDirectory host directory mounted read-only at {@link #PASTE_MOUNT}, {@code null} for none
+     * @param environment    `KEY=VALUE` entries for `--env`, see {@link #builtinEnvironment}
+     * @throws IllegalArgumentException when the agent is blank or the instance ID is malformed
+     */
+    @NotNull
+    public static List<String> debug(
+        @NotNull String executable, @NotNull SandboxConfig config, @NotNull String instanceId, @Nullable String pasteDirectory,
+        @NotNull List<String> environment
+    ) {
+        return buildStart(executable, config, instanceId, pasteDirectory, null, environment, true);
+    }
+
+    /**
+     * Returns the `KEY=VALUE` entries of {@link #BUILTIN_AGENT_ENV} for an agent, sorted, without the variables the
+     * settings' `environment` defines: such a variable is the user's choice, and `--env` would win over it.
+     *
+     * @param agent             agent name, e.g. `claude`
+     * @param settingsVariables the variables `environment` of the resolved settings defines
+     */
+    @NotNull
+    public static List<String> builtinEnvironment(@NotNull String agent, @NotNull Set<String> settingsVariables) {
+        return BUILTIN_AGENT_ENV.getOrDefault(agent.trim(), Map.of()).entrySet().stream()
+            .filter(entry -> !settingsVariables.contains(entry.getKey()))
+            .map(entry -> entry.getKey() + "=" + entry.getValue())
+            .sorted()
+            .toList();
     }
 
     /**
@@ -322,6 +388,7 @@ public final class HoleCommandBuilder {
         @NotNull String instanceId,
         @Nullable String pasteDirectory,
         @Nullable SessionHook hook,
+        @NotNull List<String> environment,
         boolean debug
     ) {
         if (config.agent().isBlank()) {
@@ -373,6 +440,10 @@ public final class HoleCommandBuilder {
         if (hook != null && hook.hostFolder() != null && !debug) {
             command.add("--library");
             command.add(hook.hostFolder() + ":" + SESSION_MOUNT + ":rw");
+        }
+        for (String variable : environment) {
+            command.add("--env");
+            command.add(variable);
         }
         command.add("--instance-id");
         command.add(instanceId);

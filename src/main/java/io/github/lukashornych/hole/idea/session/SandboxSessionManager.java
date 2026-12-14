@@ -394,11 +394,13 @@ public final class SandboxSessionManager implements Disposable {
         }
         final Path projectDirectory = projectDirectory(config, env);
         final SessionTracking tracking;
+        List<String> agentEnvironment = List.of();
         if (hole.supportsResolve()) {
             final ResolvedSettings settings = resolve(hole.executable(), env, config, projectDirectory, false);
             if (settings == null) {
                 return null;
             }
+            agentEnvironment = agentEnvironment(hole, config, settings);
             final StartTracking decided = trackingForStart(config, debug, settings, projectDirectory, env, early);
             if (!decided.proceed()) {
                 // the user cancelled the session popup, or the project closed while a dialog was open
@@ -421,7 +423,7 @@ public final class SandboxSessionManager implements Disposable {
             early.dismiss();
         }
         final String instanceId = InstanceIdGenerator.isValid(preferredId) ? preferredId : this.services.instanceIds().get();
-        final SandboxSession.Launch launch = launch(config, debug, hole.executable(), env, projectDirectory, tracking);
+        final SandboxSession.Launch launch = launch(config, debug, hole.executable(), env, projectDirectory, tracking, agentEnvironment);
         final SandboxSession session = new SandboxSession(launch, instanceId, this.services, this.sessionListener);
         try {
             session.start();
@@ -463,14 +465,16 @@ public final class SandboxSessionManager implements Disposable {
         final SandboxConfig config = newConfig != null ? newConfig : current.config();
         final Path projectDirectory = projectDirectory(config, env);
         SessionTracking tracking = null;
+        List<String> agentEnvironment = List.of();
         if (hole.supportsResolve()) {
             final ResolvedSettings settings = resolve(hole.executable(), env, config, projectDirectory, true);
             if (settings == null) {
                 return false;
             }
+            agentEnvironment = agentEnvironment(hole, config, settings);
             tracking = trackingForRestart(config, current.debug(), settings, projectDirectory, env);
         }
-        final SandboxSession.Launch next = launch(config, current.debug(), hole.executable(), env, projectDirectory, tracking);
+        final SandboxSession.Launch next = launch(config, current.debug(), hole.executable(), env, projectDirectory, tracking, agentEnvironment);
         // each call refuses any state other than its own
         return clicked == SessionState.EXITED ? session.relaunch(next) : session.restart(next);
     }
@@ -509,9 +513,21 @@ public final class SandboxSessionManager implements Disposable {
         @NotNull Path executable,
         @NotNull Map<String, String> env,
         @NotNull Path projectDirectory,
-        @Nullable SessionTracking tracking
+        @Nullable SessionTracking tracking,
+        @NotNull List<String> agentEnvironment
     ) {
-        return new SandboxSession.Launch(config, debug, executable, this.projectRoot, projectDirectory, env, tracking);
+        return new SandboxSession.Launch(config, debug, executable, this.projectRoot, projectDirectory, env, tracking, agentEnvironment);
+    }
+
+    /**
+     * Returns the builtin variables of the agent for `hole start --env`: none with a Hole that lacks the option, and
+     * none the resolved settings define (the user's value then stays).
+     */
+    @NotNull
+    private static List<String> agentEnvironment(
+        @NotNull HoleCapability hole, @NotNull SandboxConfig config, @NotNull ResolvedSettings settings
+    ) {
+        return hole.supportsEnv() ? HoleCommandBuilder.builtinEnvironment(config.agent(), settings.environment().keySet()) : List.of();
     }
 
     @NotNull

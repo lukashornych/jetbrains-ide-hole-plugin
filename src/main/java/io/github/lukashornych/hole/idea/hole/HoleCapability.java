@@ -59,6 +59,15 @@ public record HoleCapability(
     }
 
     /**
+     * Returns {@code true} when the plugin may pass `hole start --env`: Hole is {@link Status#SUPPORTED} with a version
+     * that has the option (see {@link HoleVersion#supportsEnv()}). An older Hole rejects the option, so without it the
+     * plugin passes none.
+     */
+    public boolean supportsEnv() {
+        return this.status == Status.SUPPORTED && this.version != null && this.version.supportsEnv();
+    }
+
+    /**
      * Returns {@code true} when sandboxes may be started: Hole is {@link Status#SUPPORTED}, or it is
      * {@link Status#UNAVAILABLE}, i.e. found but its version could not be determined. Such a start is allowed, because
      * Hole then prints its own error in the tab (EXITED state), which tells the user more than the plugin could. {@link Status#UNSUPPORTED} (too old, run

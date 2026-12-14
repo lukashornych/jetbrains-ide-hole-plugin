@@ -422,8 +422,9 @@ final class SandboxForm implements Disposable {
         final String paste = previewPasteDirectory(config);
         // the preview stays the user's own command; Docker-in-Docker the settings turn on is only noted
         final String forced = this.dockerForced && !config.withDocker() ? "  " + DOCKER_BY_SETTINGS_NOTE : "";
-        this.startPreview.setText(command(() -> HoleCommandBuilder.start(this.executable, config, this.previewInstanceId, paste)) + forced);
-        this.debugPreview.setText(command(() -> HoleCommandBuilder.debug(this.executable, config, this.previewInstanceId, paste)) + forced);
+        final List<String> environment = previewEnvironment(config, this.checks);
+        this.startPreview.setText(command(() -> HoleCommandBuilder.start(this.executable, config, this.previewInstanceId, paste, null, environment)) + forced);
+        this.debugPreview.setText(command(() -> HoleCommandBuilder.debug(this.executable, config, this.previewInstanceId, paste, environment)) + forced);
         this.startPreview.setCaretPosition(0);
         this.debugPreview.setCaretPosition(0);
     }
@@ -438,6 +439,17 @@ final class SandboxForm implements Disposable {
         return config.imagePaste() && directory != null && PasteDirectory.isUsable(directory)
             ? PasteDirectory.DISPLAY_ROOT + "/" + this.previewInstanceId
             : null;
+    }
+
+    /**
+     * Returns the `--env` entries a start of the config passes, as far as the last checks know the settings; none
+     * until they ran.
+     */
+    @NotNull
+    static List<String> previewEnvironment(@NotNull SandboxConfig config, @Nullable FormChecks checks) {
+        return checks == null || checks.settingsVariables() == null
+            ? List.of()
+            : HoleCommandBuilder.builtinEnvironment(config.agent(), checks.settingsVariables());
     }
 
     @NotNull
@@ -463,7 +475,8 @@ final class SandboxForm implements Disposable {
             final HoleSettingsResolveClient resolver = capability != null && capability.supportsResolve() && capability.executable() != null
                 ? new HoleSettingsResolveClient(capability.executable().toString(), hole.runner())
                 : null;
-            final FormChecks result = FormChecks.run(this.locator, settings, resolver, this.projectRoot, config);
+            final boolean envSupported = capability != null && capability.supportsEnv();
+            final FormChecks result = FormChecks.run(this.locator, settings, resolver, envSupported, this.projectRoot, config);
             ApplicationManager.getApplication().invokeLater(() -> {
                 if (sequence == this.checkSequence) {
                     applyChecks(result);
@@ -475,6 +488,8 @@ final class SandboxForm implements Disposable {
     private void applyChecks(@NotNull FormChecks result) {
         this.checks = result;
         applyDockerForced(result.dockerBySettings());
+        // the checks may change the `--env` the start passes
+        updatePreview();
         this.links.show(
             result.globalSettings() == null ? null
                 : new HoleSettingsClient.SettingsFile(result.globalSettings(), result.globalSettingsExists()),

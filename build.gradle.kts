@@ -1,3 +1,4 @@
+import org.jetbrains.intellij.platform.gradle.IntelliJPlatformType
 import org.jetbrains.intellij.platform.gradle.TestFrameworkType
 
 plugins {
@@ -12,6 +13,10 @@ version = providers.gradleProperty("pluginVersion").get()
 // IDEs from 2026.1 are compiled for Java 25, so that run uses a Java 25 toolchain (e.g. the IDE's bundled JBR via
 // -Porg.gradle.java.installations.paths=<idea>/jbr); the plugin itself is always compiled for Java 21.
 val platformVersion = providers.gradleProperty("platformVersion").orNull
+// runIde starts a current IntelliJ IDEA (its own bundled JBR), not the 2025.2 the plugin is built against: agents in
+// the terminal behave differently there (e.g. Claude Code's full-screen mouse wheel needs 2025.3+).
+// -PrunIdeVersion=<version> picks another one.
+val runIdeVersion = providers.gradleProperty("runIdeVersion").orElse("2026.3")
 
 java {
     toolchain {
@@ -69,7 +74,21 @@ intellijPlatform {
     }
 }
 
+intellijPlatformTesting {
+    runIde {
+        register("runIdeCurrent") {
+            type = IntelliJPlatformType.IntellijIdea
+            version = runIdeVersion
+        }
+    }
+}
+
 tasks {
+    runIde {
+        // `./gradlew runIde` runs runIdeCurrent; the default task would start the build platform (2025.2)
+        enabled = false
+        dependsOn("runIdeCurrent")
+    }
     withType<JavaCompile> {
         options.encoding = "UTF-8"
         options.release = 21

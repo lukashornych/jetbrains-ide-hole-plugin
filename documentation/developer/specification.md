@@ -515,10 +515,12 @@ Form fields:
   them (the user's may start with a subcommand such as `exec`), unless the user already passes the same one: `codex`
   gets `--no-alt-screen` (in its default full-screen mode Codex captures the mouse and opens a clicked file link in
   its own side pane instead of the IDE editor). They show in the command preview, not in the field, and a debug
-  start leaves them out like the user's.
+  start leaves them out like the user's. Builtin variables for the agent's environment are not arguments: see
+  [Builtin agent variables](#builtin-agent-variables).
 - **Command preview** – read-only, shows both the *Start* and the *Debug* command exactly as they will be executed,
   updated live. The arguments of [session tracking](#agent-sessions) (the hook folder, `--settings`, `-c hooks…`,
-  `--resume`) are not shown: whether a sandbox gets them is decided at start.
+  `--resume`) are not shown: whether a sandbox gets them is decided at start. The [builtin agent variables](#builtin-agent-variables)
+  (`--env`) are shown once the background checks resolved the settings.
 
 Buttons:
 
@@ -614,6 +616,19 @@ is shown only in the balloon and never logged; neither is the printed document. 
 (project trust, the container runtime, images, hooks) still appear in the tab. The plugin gates on the version only
 (`hole version` ≥ 2.8.0; development builds count) and never interprets a failed `resolve` of an older Hole; with an
 older Hole nothing is resolved and every path behaves as before.
+
+<a id="builtin-agent-variables"></a>**Builtin agent variables (Hole 2.9.0 or newer).** A builtin
+agent may get variables in its container through `hole start --env KEY=VALUE`: `claude` gets
+`CLAUDE_CODE_DISABLE_MOUSE_CLICKS=1`. Claude Code's full-screen renderer then keeps the mouse wheel but ignores
+clicks (its `scroll` mouse mode), so a clicked file path is opened by the IDE terminal in an editor tab instead of
+in Claude Code's own side pane as well; Focus view and the full-screen renderer stay. The variable is undocumented by
+Claude Code. The plugin leaves a variable out when the resolved settings' `environment` defines it (`--env` would
+win over the settings), so `"CLAUDE_CODE_DISABLE_MOUSE_CLICKS": "0"` there turns it off. The variables are decided
+once per start or restart from the resolved settings and passed by every attempt of it (duplicate-ID retry), to the
+debug shell too. They are passed only when the probe found a Hole with `--env` (`hole version` ≥ 2.9.0; development
+builds count): an older Hole rejects the option and the start would fail. The command preview shows them once the
+form's background checks resolved the settings. With an older Hole the same can be set by hand in the settings'
+`environment`.
 
 **Minimum Hole version: 2.6.0.** The plugin reads `hole version` (`hole 2.6.0`, `hole 2.6.0 (go install)`; development
 builds count as supported). For an older Hole it shows the notice "This plugin needs Hole 2.6.0 or newer. Run

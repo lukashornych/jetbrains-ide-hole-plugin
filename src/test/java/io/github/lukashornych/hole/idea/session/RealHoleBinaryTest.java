@@ -164,6 +164,18 @@ class RealHoleBinaryTest {
     }
 
     @Test
+    void startKnowsEnvAndRejectsAVariableHoleSetsItself() throws Exception {
+        final HoleCapability capability = new HoleExecutable(this.binary::toString, this.runner).probe();
+        assumeTrue(capability.supportsEnv(), "Hole " + capability.version() + " has no `start --env`");
+        // rejected while parsing, before anything is created: no container engine needed
+        final List<String> command = io.github.lukashornych.hole.idea.hole.HoleCommandBuilder.start(this.binary.toString(),
+            SandboxConfig.defaults().withImagePaste(false), "zz9zz8", null, null, List.of("HOLE_GATEWAY_IP=1"));
+        final io.github.lukashornych.hole.idea.process.CliResult result = this.runner.run(command, this.project, Duration.ofSeconds(30));
+        assertEquals(1, result.exitCode());
+        assertEquals("--env cannot set HOLE_GATEWAY_IP: Hole sets it itself", result.errorMessage());
+    }
+
+    @Test
     void settingsResolveGivesTheMergedDocumentAndHolesErrors() throws IOException {
         final HoleCapability capability = new HoleExecutable(this.binary::toString, this.runner).probe();
         assumeTrue(capability.supportsResolve(), "Hole " + capability.version() + " has no `settings resolve`");

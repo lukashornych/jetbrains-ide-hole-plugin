@@ -9,7 +9,7 @@ prs: []
 areas: [src/main/java/io/github/lukashornych/hole/idea/agent, src/main/java/io/github/lukashornych/hole/idea/hole, src/main/java/io/github/lukashornych/hole/idea/session, src/main/java/io/github/lukashornych/hole/idea/storage, src/main/java/io/github/lukashornych/hole/idea/ui, src/main/java/io/github/lukashornych/hole/idea/ui/settings, src/main/java/io/github/lukashornych/hole/idea/ui/network, src/main/java/io/github/lukashornych/hole/idea/ui/library, src/test/resources/fake-hole]
 supersedes: []
 superseded-by: []
-relates: [2026-11-04-plugin-reads-shell-environment, 2026-11-05-day-to-day-settings-editable-in-the-gui]
+relates: [2026-11-04-plugin-reads-shell-environment, 2026-11-05-day-to-day-settings-editable-in-the-gui, 2026-12-14-builtin-agent-defaults-keep-file-links-in-the-ide]
 ---
 
 # Agent sessions are tracked through a SessionStart hook, with the agent's folder found from hole settings resolve behind a version gate

@@ -45,7 +45,7 @@ src/main/java/io/github/lukashornych/hole/idea/
 src/main/resources/         plugin.xml, icons (each with a `_dark` variant)
 src/test/java/              tests, mirroring the main packages; helpers in `testutil/`
 src/test/resources/
-  fake-hole/hole            shell script that mimics Hole 2.6.0 and 2.8.0's `settings resolve` (see development.md)
+  fake-hole/hole            shell script that mimics Hole 2.6.0, 2.8.0's `settings resolve` and 2.9.0's `start --env`
   agent-sessions/           synthetic Claude Code transcripts and Codex rollouts
   hole-list/, hole-modify/  JSON samples of Hole's machine-readable output
 documentation/developer/    this documentation
