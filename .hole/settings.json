@@ -16,7 +16,7 @@
       "path": "$OSS_PROJECT_PATH/hole",
       "readwrite": true
     },
-    "$OSS_PROJECT_PATH/hole": {
+    "$OSS_PROJECT_PATH/openidea-hole-plugin": {
       "path": "$OSS_PROJECT_PATH/openidea-hole-plugin",
       "readwrite": true
     }
