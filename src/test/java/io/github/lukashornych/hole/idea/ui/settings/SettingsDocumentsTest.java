@@ -1,11 +1,15 @@
 package io.github.lukashornych.hole.idea.ui.settings;
 
+import com.intellij.openapi.application.ApplicationManager;
+import com.intellij.openapi.application.ModalityState;
+import com.intellij.openapi.application.WriteAction;
 import com.intellij.openapi.command.WriteCommandAction;
 import com.intellij.openapi.editor.Document;
 import com.intellij.openapi.fileEditor.FileDocumentManager;
 import com.intellij.openapi.util.io.NioFiles;
 import com.intellij.openapi.vfs.LocalFileSystem;
 import com.intellij.openapi.vfs.VirtualFile;
+import com.intellij.testFramework.PlatformTestUtil;
 import com.intellij.testFramework.fixtures.BasePlatformTestCase;
 import io.github.lukashornych.hole.idea.hole.HoleSettingsClient;
 import io.github.lukashornych.hole.idea.hole.SettingsEntries;
@@ -16,7 +20,10 @@ import io.github.lukashornych.hole.idea.testutil.FakeHole;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
+import java.util.concurrent.Future;
 
 /**
  * Settings files are changed through their IDE documents.
@@ -62,6 +69,54 @@ public class SettingsDocumentsTest extends BasePlatformTestCase {
         final String saved = Files.readString(this.global);
         assertTrue(saved, saved.contains("\"memory\": 4"));
         assertTrue(saved, saved.contains("\"a.example.com\""));
+    }
+
+    /**
+     * Regression: IntelliJ IDEA 2026.3 writes saved files to disk later, one after another on a background writer, so
+     * `hole` (which reads the file on disk) run right after an edit could read the old file. The write ends by setting
+     * the file's modification time to the IDE's, so a different time means it has not finished. Writes of other files
+     * queued in front (below the platform's limit of 16 queued writes or 10 MB, above which it writes at once) keep
+     * the writer busy long enough to see it.
+     */
+    public void testEditedFileIsOnDiskWhenTheEditReturns() throws Exception {
+        Files.createDirectories(this.global.getParent());
+        Files.writeString(this.global, "{}");
+        final VirtualFile file = LocalFileSystem.getInstance().refreshAndFindFileByNioFile(this.global);
+        assertNotNull(file);
+        final List<VirtualFile> others = new ArrayList<>();
+        for (int i = 0; i < 12; i++) {
+            final Path other = Files.writeString(this.temp.resolve("other-" + i + ".txt"), "");
+            others.add(LocalFileSystem.getInstance().refreshAndFindFileByNioFile(other));
+        }
+        final byte[] content = new byte[700 * 1024];
+        WriteAction.run(() -> {
+            for (VirtualFile other : others) {
+                other.setBinaryContent(content);
+            }
+        });
+
+        try {
+            assertNull(this.documents.write(file, text -> Optional.of("{\"changed\": true}")));
+
+            assertEquals("{\"changed\": true}", Files.readString(this.global));
+            // the write ends by setting the modification time: nothing of it is left to run
+            assertEquals(file.getTimeStamp(), Files.getLastModifiedTime(this.global).toMillis());
+        } finally {
+            // a refresh writes what is queued for the files first; nothing may be written after tearDown deletes them
+            others.forEach(other -> other.refresh(false, false));
+        }
+    }
+
+    public void testEditOffTheEdtWritesTheFileBeforeItReturns() throws Exception {
+        Files.createDirectories(this.global.getParent());
+        Files.writeString(this.global, "{}");
+        final Future<Optional<String>> future = ApplicationManager.getApplication().executeOnPooledThread(() -> this.documents.edit(
+            HoleSettingsClient.Scope.GLOBAL, false, ModalityState.nonModal(), text -> Optional.of("{\"changed\": true}")));
+        assertEquals(Optional.empty(), PlatformTestUtil.waitForFuture(future, 30_000));
+        assertEquals("{\"changed\": true}", Files.readString(this.global));
+        final VirtualFile file = LocalFileSystem.getInstance().findFileByNioFile(this.global);
+        assertNotNull(file);
+        assertEquals(file.getTimeStamp(), Files.getLastModifiedTime(this.global).toMillis());
     }
 
     public void testRefusedChangeLeavesTheFileAlone() throws Exception {

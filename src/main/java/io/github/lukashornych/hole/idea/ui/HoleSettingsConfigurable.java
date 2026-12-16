@@ -4,10 +4,13 @@ import com.intellij.openapi.fileChooser.FileChooserDescriptorFactory;
 import com.intellij.openapi.options.ConfigurationException;
 import com.intellij.openapi.options.SearchableConfigurable;
 import com.intellij.openapi.ui.TextFieldWithBrowseButton;
-import com.intellij.openapi.ui.panel.ComponentPanelBuilder;
+import com.intellij.openapi.util.text.HtmlBuilder;
+import com.intellij.openapi.util.text.HtmlChunk;
 import com.intellij.ui.TitledSeparator;
 import com.intellij.ui.components.JBCheckBox;
+import com.intellij.ui.components.JBLabel;
 import com.intellij.util.ui.FormBuilder;
+import com.intellij.util.ui.JBFont;
 import com.intellij.util.ui.JBUI;
 import io.github.lukashornych.hole.idea.agent.AgentKind;
 import io.github.lukashornych.hole.idea.hole.HoleCapability;
@@ -19,6 +22,7 @@ import org.jetbrains.annotations.Nullable;
 
 import javax.swing.JComponent;
 import javax.swing.JPanel;
+import javax.swing.SwingConstants;
 import java.util.EnumMap;
 import java.util.Map;
 
@@ -72,15 +76,39 @@ public final class HoleSettingsConfigurable implements SearchableConfigurable {
             final JBCheckBox box = new JBCheckBox(SessionTrackingConsent.checkbox(kind));
             box.setEnabled(!olderHole);
             this.trackingBoxes.put(kind, box);
-            // a comment component wraps its text; FormBuilder.addTooltip does not
-            final JComponent hint = ComponentPanelBuilder.createCommentComponent(
-                olderHole ? SessionTrackingConsent.NEEDS_NEWER_HOLE : SessionTrackingConsent.checkboxHint(kind), true, HINT_LINE_LENGTH, true);
+            // FormBuilder.addTooltip does not wrap its text
+            final JComponent hint = hint(olderHole ? SessionTrackingConsent.NEEDS_NEWER_HOLE : SessionTrackingConsent.checkboxHint(kind));
             hint.setBorder(JBUI.Borders.emptyLeft(CHECKBOX_INDENT));
             builder.addComponent(box).addComponent(hint);
         }
         this.panel = builder.addComponentFillVertically(new JPanel(), 0).getPanel();
         reset();
         return this.panel;
+    }
+
+    /**
+     * A grey hint under a checkbox, wrapped at about {@link #HINT_LINE_LENGTH} characters, as the platform's form
+     * comments ({@code ComponentPanelBuilder}, deprecated) render it.
+     */
+    @NotNull
+    private static JComponent hint(@NotNull String text) {
+        final JBLabel label = new JBLabel() {
+            @Override
+            public void updateUI() {
+                super.updateUI();
+                setFont(JBFont.medium());
+            }
+        };
+        label.setForeground(JBUI.CurrentTheme.ContextHelp.FOREGROUND);
+        label.setCopyable(true).setAllowAutoWrapping(true);
+        label.setVerticalTextPosition(SwingConstants.TOP);
+        label.setFocusable(false);
+        HtmlChunk.Element body = HtmlChunk.div();
+        if (text.length() > HINT_LINE_LENGTH) {
+            body = body.attr("width", label.getFontMetrics(label.getFont()).stringWidth(text.substring(0, HINT_LINE_LENGTH)));
+        }
+        label.setText(new HtmlBuilder().append(HtmlChunk.text(text).wrapWith(body).wrapWith("body")).wrapWith("html").toString());
+        return label;
     }
 
     @Override

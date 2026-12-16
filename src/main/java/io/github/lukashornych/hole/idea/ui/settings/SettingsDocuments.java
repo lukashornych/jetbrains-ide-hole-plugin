@@ -2,11 +2,11 @@ package io.github.lukashornych.hole.idea.ui.settings;
 
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.application.ModalityState;
-import com.intellij.openapi.application.ReadAction;
 import com.intellij.openapi.command.WriteCommandAction;
 import com.intellij.openapi.editor.Document;
 import com.intellij.openapi.fileEditor.FileDocumentManager;
 import com.intellij.openapi.project.Project;
+import com.intellij.openapi.util.ThrowableComputable;
 import com.intellij.openapi.vfs.LocalFileSystem;
 import com.intellij.openapi.vfs.VirtualFile;
 import io.github.lukashornych.hole.idea.hole.HoleSettingsClient;
@@ -63,7 +63,7 @@ public final class SettingsDocuments {
         if (file == null) {
             return Optional.empty();
         }
-        return Optional.of(ReadAction.compute(() -> {
+        return Optional.of(ApplicationManager.getApplication().runReadAction((ThrowableComputable<String, RuntimeException>) () -> {
             final Document document = FileDocumentManager.getInstance().getDocument(file);
             return document == null ? "" : document.getText();
         }));
@@ -119,7 +119,7 @@ public final class SettingsDocuments {
     }
 
     /**
-     * Changes the file's document and saves it. EDT only.
+     * Changes the file's document and saves it to disk: `hole` reads the file there once this returns. EDT only.
      *
      * @return the reason it failed, or {@code null}
      */
@@ -138,6 +138,8 @@ public final class SettingsDocuments {
         text.ifPresent(changed -> {
             WriteCommandAction.runWriteCommandAction(this.project, "Change Hole Settings", null, () -> document.setText(changed));
             FileDocumentManager.getInstance().saveDocument(document);
+            // the IDE may write a saved file to disk later (IntelliJ IDEA 2026.3); a refresh writes it first
+            file.refresh(false, false);
         });
         return null;
     }

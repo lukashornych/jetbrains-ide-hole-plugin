@@ -1,5 +1,6 @@
 package io.github.lukashornych.hole.idea.session;
 
+import com.pty4j.PtyProcess;
 import io.github.lukashornych.hole.idea.agent.AgentKind;
 import io.github.lukashornych.hole.idea.agent.AgentSessionSummary;
 import io.github.lukashornych.hole.idea.hole.HoleCapability;
@@ -32,6 +33,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BooleanSupplier;
@@ -60,6 +62,7 @@ class SandboxSessionManagerTrackingTest {
     private Path project;
     private Path transcripts;
     private MetadataPoller poller;
+    private ScheduledExecutorService pollerExecutor;
     private ExecutorService background;
     private ExecutorService ui;
     private SandboxSessionManager manager;
@@ -77,6 +80,8 @@ class SandboxSessionManagerTrackingTest {
     private volatile TrackingServices.Choice earlyAnswer;
     private final List<String> questionEvents = new CopyOnWriteArrayList<>();
     private final List<TerminalDrain> terminals = new CopyOnWriteArrayList<>();
+    /** Every `hole start` of the test, restarts included. */
+    private final List<PtyProcess> processes = new CopyOnWriteArrayList<>();
 
     @BeforeEach
     void setUp() throws Exception {
@@ -89,7 +94,8 @@ class SandboxSessionManagerTrackingTest {
         resolveTo("{\"files\": {\"include\": {\"~/.claude\": \"~/.claude\"}}}");
 
         final HoleListClient client = new HoleListClient(this.hole.executable().toString(), new CliRunner(this.hole::environment));
-        this.poller = new MetadataPoller(client::listAll, Executors.newSingleThreadScheduledExecutor(), true,
+        this.pollerExecutor = Executors.newSingleThreadScheduledExecutor();
+        this.poller = new MetadataPoller(client::listAll, this.pollerExecutor, true,
             Duration.ofMillis(100), Duration.ofMillis(300));
         this.background = Executors.newCachedThreadPool();
         this.ui = Executors.newSingleThreadExecutor();
@@ -155,8 +161,14 @@ class SandboxSessionManagerTrackingTest {
         }
         this.poller.dispose();
         this.background.shutdownNow();
-        this.background.awaitTermination(20, TimeUnit.SECONDS);
+        // nothing may write into the temporary directory while JUnit deletes it: a `hole list` of the poller, a
+        // `hole start` still tearing down (its pty reaper thread also ends only with it)
+        assertTrue(this.pollerExecutor.awaitTermination(20, TimeUnit.SECONDS), "poller stopped");
+        assertTrue(this.background.awaitTermination(20, TimeUnit.SECONDS), "background stopped");
         this.ui.shutdownNow();
+        for (PtyProcess process : this.processes) {
+            assertTrue(process.waitFor(20, TimeUnit.SECONDS), "hole start ended");
+        }
     }
 
     @Test
@@ -498,7 +510,7 @@ class SandboxSessionManagerTrackingTest {
 
         @Override
         public void add(@NotNull SandboxSession session) {
-            SandboxSessionManagerTrackingTest.this.terminals.add(TerminalDrain.start(session.createConnector()));
+            started(session);
         }
 
         @Override
@@ -507,6 +519,14 @@ class SandboxSessionManagerTrackingTest {
 
         @Override
         public void processRestarted(@NotNull SandboxSession session) {
+            started(session);
+        }
+
+        private void started(@NotNull SandboxSession session) {
+            final PtyProcess process = session.process();
+            if (process != null) {
+                SandboxSessionManagerTrackingTest.this.processes.add(process);
+            }
             SandboxSessionManagerTrackingTest.this.terminals.add(TerminalDrain.start(session.createConnector()));
         }
 

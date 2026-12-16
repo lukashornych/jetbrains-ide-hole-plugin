@@ -1,5 +1,6 @@
 package io.github.lukashornych.hole.idea.session;
 
+import com.pty4j.PtyProcess;
 import io.github.lukashornych.hole.idea.hole.HoleCapability;
 import io.github.lukashornych.hole.idea.hole.HoleExecutable;
 import io.github.lukashornych.hole.idea.hole.HoleListClient;
@@ -30,6 +31,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
 import java.util.function.Supplier;
@@ -61,6 +63,7 @@ class SandboxSessionManagerTest {
     private final java.util.concurrent.atomic.AtomicReference<CountDownLatch> holdNextTask = new java.util.concurrent.atomic.AtomicReference<>();
     private Path project;
     private MetadataPoller poller;
+    private ScheduledExecutorService pollerExecutor;
     private ExecutorService background;
     /** Single thread standing in for the EDT. */
     private ExecutorService ui;
@@ -77,7 +80,8 @@ class SandboxSessionManagerTest {
         this.shellEnvironment = new ShellEnvironment(this::baseEnvironment, Map::of, Duration.ofSeconds(10), true);
         this.project = Files.createDirectories(this.temp.resolve("demo"));
         final HoleListClient client = new HoleListClient(this.hole.executable().toString(), new CliRunner(this.hole::environment));
-        this.poller = new MetadataPoller(client::listAll, Executors.newSingleThreadScheduledExecutor(), true,
+        this.pollerExecutor = Executors.newSingleThreadScheduledExecutor();
+        this.poller = new MetadataPoller(client::listAll, this.pollerExecutor, true,
             Duration.ofMillis(100), Duration.ofMillis(300));
         this.background = Executors.newCachedThreadPool();
         this.ui = Executors.newSingleThreadExecutor();
@@ -110,8 +114,14 @@ class SandboxSessionManagerTest {
         this.poller.dispose();
         // the background threads wait for the processes and post to the UI executor: stop them first
         this.background.shutdownNow();
-        this.background.awaitTermination(20, TimeUnit.SECONDS);
+        // nothing may write into the temporary directory while JUnit deletes it: a `hole list` of the poller, a
+        // `hole start` still tearing down
+        assertTrue(this.pollerExecutor.awaitTermination(20, TimeUnit.SECONDS), "poller stopped");
+        assertTrue(this.background.awaitTermination(20, TimeUnit.SECONDS), "background stopped");
         this.ui.shutdownNow();
+        for (PtyProcess process : this.view.processes) {
+            assertTrue(process.waitFor(20, TimeUnit.SECONDS), "hole start ended");
+        }
     }
 
     @Test
@@ -714,6 +724,8 @@ class SandboxSessionManagerTest {
         final List<SandboxSession> updated = new CopyOnWriteArrayList<>();
         final List<SandboxSession> removed = new CopyOnWriteArrayList<>();
         final List<TerminalDrain> terminals = new CopyOnWriteArrayList<>();
+        /** Every `hole start` of the test, restarts included. */
+        final List<PtyProcess> processes = new CopyOnWriteArrayList<>();
         /** Messages typed into a tab, as {@code <instance ID> <message>}. */
         final List<String> typed = new CopyOnWriteArrayList<>();
         /** The Enter checks handed to {@link #type}, last one last. */
@@ -728,6 +740,7 @@ class SandboxSessionManagerTest {
         @Override
         public void add(@NotNull SandboxSession session) {
             this.ops.add("add " + id(session));
+            this.processes.add(session.process());
             this.terminals.add(TerminalDrain.start(session.createConnector()));
             this.added.add(session);
         }
@@ -740,6 +753,7 @@ class SandboxSessionManagerTest {
         @Override
         public void processRestarted(@NotNull SandboxSession session) {
             this.ops.add("restart " + id(session));
+            this.processes.add(session.process());
             this.terminals.add(TerminalDrain.start(session.createConnector()));
         }
 
