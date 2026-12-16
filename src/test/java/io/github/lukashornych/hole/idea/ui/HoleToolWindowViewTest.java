@@ -24,6 +24,7 @@ import io.github.lukashornych.hole.idea.process.CliRunner;
 import io.github.lukashornych.hole.idea.session.ClipboardSink;
 import io.github.lukashornych.hole.idea.session.HoleTerminalRunner;
 import io.github.lukashornych.hole.idea.session.MetadataSource;
+import io.github.lukashornych.hole.idea.session.NoteOutcome;
 import io.github.lukashornych.hole.idea.session.PasteDirectory;
 import io.github.lukashornych.hole.idea.session.ProcessSignaller;
 import io.github.lukashornych.hole.idea.session.SandboxSession;
@@ -47,6 +48,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
@@ -534,6 +536,30 @@ public class HoleToolWindowViewTest extends BasePlatformTestCase {
         }
     }
 
+    public void testANoteIsTypedIntoTheTabOfItsSession() {
+        final SandboxSession a = start("aaaaaa");
+        final SandboxSession b = start("bbbbbb");
+        waitOnEdt(() -> a.snapshot().state() == SessionState.RUNNING && b.snapshot().state() == SessionState.RUNNING, "running");
+
+        final CompletableFuture<NoteOutcome> sent = this.manager.sendNote(a, "aaaaaa", "@src/A.java:3\nWhy?");
+
+        assertEquals(NoteOutcome.SENT, sent.join());
+        assertEquals(List.of("@src/A.java:3\nWhy?"), this.tabs.get(a).typed);
+        assertEquals(List.of(), this.tabs.get(b).typed);
+    }
+
+    public void testANoteToASessionWithoutATabIsNotReady() {
+        final SandboxSession a = start("aaaaaa");
+        final ContentManager other = ContentFactory.getInstance().createContentManager(true, getProject());
+        Disposer.register(getTestRootDisposable(), other);
+        // a view that has not added the session's tab yet
+        final HoleToolWindowView view = new HoleToolWindowView(getProject(), other, this.manager, FakeTab::new);
+
+        assertEquals(NoteOutcome.NOT_READY,
+            view.type(a, "x", () -> true).getNow(null));
+        assertEquals(List.of(), this.tabs.get(a).typed);
+    }
+
     @NotNull
     private SandboxSession start(@NotNull String id) {
         final CompletableFuture<SandboxSession> future = this.manager.start(SandboxConfig.defaults(), false, id);
@@ -594,6 +620,14 @@ public class HoleToolWindowViewTest extends BasePlatformTestCase {
         }
 
         @Override
+        @NotNull
+        CompletableFuture<NoteOutcome> type(
+            @NotNull String message, @NotNull BooleanSupplier sameProcess
+        ) {
+            return CompletableFuture.completedFuture(NoteOutcome.SENT);
+        }
+
+        @Override
         public void dispose() {
         }
     }
@@ -605,6 +639,7 @@ public class HoleToolWindowViewTest extends BasePlatformTestCase {
         private final SandboxSession session;
         int rendered;
         int disposed;
+        final List<String> typed = new CopyOnWriteArrayList<>();
 
         private FakeTab(@NotNull SandboxSession session) {
             this.session = session;
@@ -629,6 +664,15 @@ public class HoleToolWindowViewTest extends BasePlatformTestCase {
         @Nullable
         JComponent focusComponent() {
             return null;
+        }
+
+        @Override
+        @NotNull
+        CompletableFuture<NoteOutcome> type(
+            @NotNull String message, @NotNull BooleanSupplier sameProcess
+        ) {
+            this.typed.add(message);
+            return CompletableFuture.completedFuture(NoteOutcome.SENT);
         }
 
         @Override

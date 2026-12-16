@@ -1,0 +1,6 @@
+<!-- Loaded only with the Markdown plugin; the customizer names no Markdown class, only its toolbar's group id. -->
+<idea-plugin>
+    <extensions defaultExtensionNs="com.intellij">
+        <dynamicActionConfigurationCustomizer implementation="io.github.lukashornych.hole.idea.ui.MarkdownToolbarCustomizer"/>
+    </extensions>
+</idea-plugin>

@@ -20,6 +20,7 @@ import io.github.lukashornych.hole.idea.model.InstanceInfo;
 import io.github.lukashornych.hole.idea.model.NetworkSetting;
 import io.github.lukashornych.hole.idea.process.CliException;
 import io.github.lukashornych.hole.idea.process.CliRunner;
+import io.github.lukashornych.hole.idea.session.NoteOutcome;
 import io.github.lukashornych.hole.idea.session.SandboxSession;
 import io.github.lukashornych.hole.idea.session.SandboxSessionManager;
 import io.github.lukashornych.hole.idea.session.SessionPresentation;
@@ -42,9 +43,11 @@ import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BooleanSupplier;
 
 /**
  * Body of one sandbox tab: the header and, below it, the terminal widget connected to the `hole` process.
@@ -92,6 +95,8 @@ final class SandboxTabPanel extends HoleToolWindowView.Tab {
     /** The settings files' libraries when the Libraries window was first opened for {@link #librariesInstance}. */
     private AtomicReference<List<SettingsLibraries.Library>> librariesSnapshot;
     private JBTerminalWidget widget;
+    /** Types notes into {@link #widget}; replaced with it. */
+    private NoteTyper typer;
     /** Last model shown in the header; {@code null} before the first render. */
     private HeaderModel rendered;
     /** The git checkout of the project directory; looked up in the background on connect. EDT only. */
@@ -135,10 +140,19 @@ final class SandboxTabPanel extends HoleToolWindowView.Tab {
             remove(this.widget.getComponent());
             Disposer.dispose(this.widget);
             this.widget = null;
+            this.typer = null;
         }
         this.staged = this.staged.without(this.session.launch().config());
         createWidget();
         render();
+    }
+
+    @Override
+    @NotNull
+    CompletableFuture<NoteOutcome> type(@NotNull String message, @NotNull BooleanSupplier sameProcess) {
+        return this.typer == null
+            ? CompletableFuture.completedFuture(NoteOutcome.NOT_READY)
+            : this.typer.type(this.session.snapshot().instanceId(), message, sameProcess);
     }
 
     /**
@@ -408,6 +422,7 @@ final class SandboxTabPanel extends HoleToolWindowView.Tab {
         new EscapeKeyHandler(this.widget).install();
         add(this.widget.getComponent(), BorderLayout.CENTER);
         this.widget.start(this.session.createConnector());
+        this.typer = new NoteTyper(this.widget);
         revalidate();
         repaint();
     }

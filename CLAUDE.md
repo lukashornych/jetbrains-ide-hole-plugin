@@ -93,9 +93,12 @@ in `.hole/settings.json` must be allowed for Gradle to resolve the platform. Det
   readers, agent-argument conflicts.
 - `process` — plain CLI runner and executable lookup.
 - `session` — sandbox lifecycle: PTY process (pty4j), signals to the process group, terminal connector, image paste
-  directories (`PasteDirectory`, `PasteStore`), session hook folders (`SessionHookFolder`) and the resume decision.
+  directories (`PasteDirectory`, `PasteStore`), session hook folders (`SessionHookFolder`), the resume decision, and the
+  text and targets of a note to the agent (`NoteReference`, `NoteText`, `NoteTargets`).
 - `storage` — persisted settings and favourites (application and project level).
-- `ui` — tool window (incl. the favourites start page), sandbox tabs, dialogs, settings page; `ui/network` — the
+- `ui` — tool window (incl. the favourites start page), sandbox tabs, dialogs, settings page; sending a selection or
+  files to the agent (the intention *Hole: Send Selection to Sandbox…*, the action *Send to Hole…* with `SendSource`
+  and `DiffLines`, the selection toolbar groups, the Send to Agent dialog, `NoteTyper`); `ui/network` — the
   runtime network window; `ui/library` — the Libraries window (`libraries` of the settings files); `ui/settings` —
   settings files edited through their IDE documents.
 - `model`, `git` — value records and `git worktree list` parsing.

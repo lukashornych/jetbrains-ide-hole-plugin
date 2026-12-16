@@ -12,6 +12,7 @@ import com.intellij.ui.content.ContentFactory;
 import com.intellij.ui.content.ContentManager;
 import com.intellij.ui.content.ContentManagerEvent;
 import io.github.lukashornych.hole.idea.model.InstanceInfo;
+import io.github.lukashornych.hole.idea.session.NoteOutcome;
 import io.github.lukashornych.hole.idea.session.SandboxSession;
 import io.github.lukashornych.hole.idea.session.SandboxSessionManager;
 import io.github.lukashornych.hole.idea.session.SessionPresentation;
@@ -31,6 +32,8 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.function.BooleanSupplier;
 import java.util.function.Function;
 
 /**
@@ -159,6 +162,13 @@ final class HoleToolWindowView implements SessionView {
                 this.manager.selected(session);
             }
         }
+    }
+
+    @Override
+    @NotNull
+    public CompletableFuture<NoteOutcome> type(@NotNull SandboxSession session, @NotNull String message, @NotNull BooleanSupplier sameProcess) {
+        final Tab panel = this.panels.get(session);
+        return panel == null ? CompletableFuture.completedFuture(NoteOutcome.NOT_READY) : panel.type(message, sameProcess);
     }
 
     @Override
@@ -366,6 +376,12 @@ final class HoleToolWindowView implements SessionView {
          * Refreshes what the tab shows from the session.
          */
         abstract void render();
+
+        /**
+         * Types a note into the terminal of the current process (see {@link SessionView#type}).
+         */
+        @NotNull
+        abstract CompletableFuture<NoteOutcome> type(@NotNull String message, @NotNull BooleanSupplier sameProcess);
 
         /**
          * Returns the component to focus when the tab is selected.

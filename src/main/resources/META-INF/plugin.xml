@@ -9,6 +9,10 @@
 
     <depends>com.intellij.modules.platform</depends>
     <depends>org.jetbrains.plugins.terminal</depends>
+    <!-- the Changes view's menu: core in 2025.2, the bundled Version Control plugin in 2026.3; group references only -->
+    <depends optional="true" config-file="hole-vcs.xml">com.intellij.modules.vcs</depends>
+    <!-- Markdown's floating toolbar: a customizer that names no Markdown class -->
+    <depends optional="true" config-file="hole-markdown.xml">org.intellij.plugins.markdown</depends>
 
     <extensions defaultExtensionNs="com.intellij">
         <toolWindow id="Hole"
@@ -21,5 +25,25 @@
                                  id="io.github.lukashornych.hole.idea.settings"
                                  displayName="Hole"
                                  instance="io.github.lukashornych.hole.idea.ui.HoleSettingsConfigurable"/>
+        <intentionAction>
+            <className>io.github.lukashornych.hole.idea.ui.SendSelectionIntention</className>
+            <category>Hole</category>
+            <skipBeforeAfter>true</skipBeforeAfter>
+        </intentionAction>
+        <!-- the floating selection toolbar's groups differ between IDE versions: joined at run time -->
+        <dynamicActionConfigurationCustomizer implementation="io.github.lukashornych.hole.idea.ui.CodeToolbarCustomizer"/>
     </extensions>
+
+    <actions>
+        <action id="Hole.SendToHole"
+                class="io.github.lukashornych.hole.idea.ui.SendToHoleAction"
+                text="Send to Hole…"
+                description="Send the selected files or lines to the agent of a running Hole sandbox"
+                icon="/icons/holeToolWindow.svg">
+            <add-to-group group-id="EditorPopupMenu" anchor="after" relative-to-action="Copy.Paste.Special"/>
+            <add-to-group group-id="EditorTabPopupMenu" anchor="after" relative-to-action="CopyPaths"/>
+            <add-to-group group-id="ProjectViewPopupMenu" anchor="after" relative-to-action="ProjectViewEditSource"/>
+            <add-to-group group-id="Diff.EditorPopupMenu" anchor="last"/>
+        </action>
+    </actions>
 </idea-plugin>

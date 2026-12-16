@@ -1,0 +1,8 @@
+<!-- Loaded only with com.intellij.modules.vcs; holds group references only, no class of the plugin needs VCS. -->
+<idea-plugin>
+    <actions>
+        <reference ref="Hole.SendToHole">
+            <add-to-group group-id="ChangesViewPopupMenu" anchor="last"/>
+        </reference>
+    </actions>
+</idea-plugin>

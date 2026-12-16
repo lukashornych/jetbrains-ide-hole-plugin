@@ -1,7 +1,7 @@
 ---
 title: Builtin agent defaults keep file links in the IDE — a Codex argument and a Claude Code variable passed through hole start --env
 date: 2026-12-14
-updated: 2026-12-14 18:00
+updated: 2026-12-16 12:00
 status: accepted
 kind: feature
 issues: []
@@ -9,7 +9,7 @@ prs: [19]
 areas: [src/main/java/io/github/lukashornych/hole/idea/hole, src/main/java/io/github/lukashornych/hole/idea/session, src/main/java/io/github/lukashornych/hole/idea/ui, src/test/resources/fake-hole, build.gradle.kts]
 supersedes: []
 superseded-by: []
-relates: [2026-12-04-agent-sessions-tracked-through-a-hook-and-hole-settings-resolve]
+relates: [2026-12-04-agent-sessions-tracked-through-a-hook-and-hole-settings-resolve, 2026-12-16-selection-and-files-go-to-the-agent-through-the-terminal]
 ---
 
 # Builtin agent defaults keep file links in the IDE — a Codex argument and a Claude Code variable passed through hole start --env

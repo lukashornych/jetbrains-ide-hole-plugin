@@ -164,6 +164,14 @@ public final class SandboxSession {
     }
 
     /**
+     * Returns whether the session runs an agent that can take a note: state RUNNING and not a debug shell. RUNNING is
+     * what `hole list` reports, not "ready for input".
+     */
+    public synchronized boolean isRunningAgent() {
+        return this.state == SessionState.RUNNING && !this.launch.debug();
+    }
+
+    /**
      * Returns the current `hole` process, {@code null} before {@link #start()}.
      */
     @Nullable

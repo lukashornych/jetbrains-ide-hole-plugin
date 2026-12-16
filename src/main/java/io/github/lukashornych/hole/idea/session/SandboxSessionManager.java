@@ -281,6 +281,55 @@ public final class SandboxSessionManager implements Disposable {
     }
 
     /**
+     * Returns whether a tab runs an agent ({@link SandboxSession#isRunningAgent()}), the predicate of
+     * {@link NoteTargets}. Any thread. It sits on the update path of the floating selection toolbar, so it reads
+     * memory only: the copy-on-write list directly (no copy, unlike {@link #sessions()}) and each session's
+     * synchronized state (no snapshot).
+     */
+    public boolean hasRunningAgent() {
+        for (SandboxSession session : this.sessions) {
+            if (session.isRunningAgent()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Types a note into the session's tab (see {@link SessionView#type}). Refuses with {@link NoteOutcome#NOT_RUNNING}
+     * when the session has no tab any more, is not a running agent, or runs another instance than {@code instanceId}
+     * (it restarted since the dialog listed it). The Enter after the paste is pressed only while the same instance
+     * still runs. UI thread only — except that check before the Enter, which runs on the view's pooled writer thread;
+     * it reads only the copy-on-write session list and the session's synchronized state.
+     *
+     * @param instanceId the instance ID the user chose
+     * @param message    the cleaned message (see {@link NoteText#message})
+     */
+    @NotNull
+    public CompletableFuture<NoteOutcome> sendNote(@NotNull SandboxSession session, @NotNull String instanceId, @NotNull String message) {
+        if (!sameInstance(session, instanceId)) {
+            return CompletableFuture.completedFuture(NoteOutcome.NOT_RUNNING);
+        }
+        if (this.view == null) {
+            return CompletableFuture.completedFuture(NoteOutcome.NOT_READY);
+        }
+        return this.view.type(session, message, () -> sameInstance(session, instanceId));
+    }
+
+    /**
+     * Selects the session's tab, when it still has one. UI thread only.
+     */
+    public void reveal(@NotNull SandboxSession session) {
+        if (this.view != null && this.sessions.contains(session)) {
+            this.view.select(session);
+        }
+    }
+
+    private boolean sameInstance(@NotNull SandboxSession session, @NotNull String instanceId) {
+        return this.sessions.contains(session) && session.isRunningAgent() && instanceId.equals(session.snapshot().instanceId());
+    }
+
+    /**
      * Returns the selection history, most recent last. UI thread only.
      */
     @NotNull

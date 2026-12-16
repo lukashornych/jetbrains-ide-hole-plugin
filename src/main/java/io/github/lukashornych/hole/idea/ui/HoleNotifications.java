@@ -130,6 +130,25 @@ public final class HoleNotifications implements StartFailureNotifier {
     }
 
     /**
+     * A note to the agent was not typed into its tab; the dialog that would have shown it is gone.
+     *
+     * @param reason why, for the user
+     */
+    public void noteNotSent(@NotNull String reason) {
+        plain("Note not sent", StringUtil.escapeXmlEntities(reason), NotificationType.WARNING);
+    }
+
+    /**
+     * <i>Send to Hole…</i> had nothing to send, or what was selected cannot be sent.
+     *
+     * @param message what to do instead, for the user
+     * @param warning a warning (too many files) rather than an information
+     */
+    public void sendToHole(@NotNull String message, boolean warning) {
+        plain("Hole", StringUtil.escapeXmlEntities(message), warning ? NotificationType.WARNING : NotificationType.INFORMATION);
+    }
+
+    /**
      * A recent external folder chosen in the location popup does not exist any more; nothing was started.
      */
     public void externalFolderMissing(@NotNull String path) {

@@ -41,7 +41,7 @@ public final class HoleToolWindowFactory implements ToolWindowFactory, DumbAware
     @Override
     public void createToolWindowContent(@NotNull Project project, @NotNull ToolWindow toolWindow) {
         final StatusText emptyText = toolWindow instanceof ToolWindowEx toolWindowEx ? toolWindowEx.getEmptyText() : null;
-        if (SystemInfo.isWindows) {
+        if (!supportedOs()) {
             if (emptyText != null) {
                 emptyText.setText("Hole is supported on macOS and Linux");
             }
@@ -71,6 +71,14 @@ public final class HoleToolWindowFactory implements ToolWindowFactory, DumbAware
                 ApplicationManager.getApplication().invokeLater(emptyState::render);
             }
         });
+    }
+
+    /**
+     * Returns whether Hole can run here: macOS and Linux, not Windows. The tool window, the context action and
+     * <i>Send to Hole…</i> ask this one check.
+     */
+    public static boolean supportedOs() {
+        return !SystemInfo.isWindows;
     }
 
     /**
