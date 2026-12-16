@@ -37,6 +37,9 @@ public record EmptyStateModel(@NotNull List<Line> lines) {
     /** Most favourites shown on the start page. */
     static final int LIMIT = 5;
 
+    /** The status line. */
+    static final String TITLE = "No sandboxes are running";
+
     /** Grey hint above the favourites. */
     static final String DEBUG_HINT = "Shift+click starts in Debug Shell";
 
@@ -54,7 +57,7 @@ public record EmptyStateModel(@NotNull List<Line> lines) {
     @NotNull
     public static EmptyStateModel of(@NotNull List<Favourite> favourites, @Nullable HoleCapability capability) {
         final List<Line> lines = new ArrayList<>();
-        lines.add(new Line(Kind.TITLE, "No sandboxes are running", "", null));
+        lines.add(new Line(Kind.TITLE, TITLE, "", null));
         lines.add(new Line(Kind.NEW_SANDBOX, "New Sandbox…", "", null));
         final List<Favourite> ordered = new ArrayList<>();
         favourites.stream().filter(f -> f.scope() == FavouriteScope.PROJECT).forEach(ordered::add);

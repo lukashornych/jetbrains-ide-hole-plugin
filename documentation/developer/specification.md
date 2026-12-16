@@ -65,16 +65,22 @@ terminal of a pane whose tab is already selected does not count.
 in whichever pane it is, and the pane that lost the tab shows its neighbour. Moving tabs between panes does not change
 which tab counts as previously selected.
 
-When no sandbox is running, the tool window shows an empty state: *No sandboxes are running*, a *New Sandbox…* link,
-the grey hint *Shift+click starts in Debug Shell* and the favourites grouped into *This project* and *All projects*
-(grey headers), each with its agent in grey (`claude`). Clicking a favourite starts it in agent mode (see
-[Starting a favourite](#starting-a-favourite)), **Shift+click** starts it in debug shell mode (Shift must still be held
-when the mouse button is released). At most **5** favourites are listed (project ones first), because a bottom tool
-window is short and the empty state does not scroll; the hint takes the place of the empty line above the favourites,
-so it adds no height. When there are more favourites, a *More…* link opens the favourites popup. The last line is
-*Edit Favourites…*. When Hole cannot start (missing or too old), the favourites are grey text, the reason follows
-them, and an empty line replaces the hint. Without favourites only *New Sandbox…* and *Edit Favourites…* are shown.
-The empty state follows saved favourites at once.
+When no sandbox is running, the tool window shows an empty state laid out as a page, aligned top left: *No sandboxes are
+running* in grey, **New Sandbox…** (in the style of a default button) and **Edit Favourites…** as buttons, and below
+them the favourites in a framed list like the favourites popup's: a titled separator *This project* / *All projects*
+starts each group, each favourite has its agent in grey (`claude`), and the grey hint *Shift+click starts in Debug
+Shell* is the list's footer. Clicking a favourite starts it in agent mode (see [Starting a
+favourite](#starting-a-favourite)), **Shift+click** starts it in debug shell mode (Shift must still be held when the
+mouse button is released); the row under the pointer is highlighted. At most **5** favourites are listed (project ones
+first), because a bottom tool window is short; when there are more, *More…* is the list's last row and opens the
+favourites popup under it. The page scrolls when the window is lower than the page. When Hole cannot start (missing or
+too old), the favourites are grey and do nothing, the reason follows the list, and there is no hint. Without favourites
+there is no list. The empty state follows saved favourites at once.
+
+> **IntelliJ:** the tool window header already reads *Hole*, so the page has no title of its own. The page is the
+> window's only (untitled, not closeable) tab while no sandbox runs; it gives way to the first sandbox tab and comes
+> back after the last one is closed. *New Sandbox…* has the focus when the page is shown; in the list, **Enter** /
+> **Shift+Enter** start the selected favourite from the keyboard.
 
 ### Starting a favourite
 

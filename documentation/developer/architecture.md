@@ -272,9 +272,18 @@ contents. Consequences:
   label (the action toolbar's target is the pane's header, a sibling of the content component that provides them),
   so `+` calls `HoleToolWindowView.rememberClickedPane` first: it walks up the Swing hierarchy from the
   clicked button to the nearest ancestor that holds a sandbox tab (the pane's cell), no further than the ancestor
-  that holds the root content component, skipped when the window has no tab, and remembers that tab's manager (weakly, in the
+  that holds the root content component (on the start page it finds no sandbox tab), and remembers that tab's manager (weakly, in the
   project's user data, used by the next new tab, checked for disposal because an unsplit disposes pane managers).
   Fallbacks: the pane of the selected session, then the root manager.
+- **Start page.** While there is no sandbox tab, the root manager holds one more content: the start page
+  (`HoleEmptyState` / `StartPage`), without a title, not closeable and no sandbox (no listener, not in the view's
+  maps). `HoleToolWindowView` takes it out (without disposal) right after it adds the first tab and puts it back into the
+  root once its own map of tabs is empty again, decided from that map, never from a manager's content count, and
+  later (`invokeLater`), because the last removal may be part of an unsplit still moving tabs. The page leaves
+  only after the first tab was added: the platform hides a tool window with `canCloseContents` whose root manager
+  runs empty while its empty text is the default one. For the moment between the last tab and the page's return,
+  the empty text is set to *No sandboxes are running* (`HoleToolWindowFactory.keepShownWhenEmpty`), which also
+  keeps the window shown.
 
 **Opt-in per IDE version.** 2025.2 knows only the `ToolWindowContentUi.ALLOW_DND_FOR_TABS` client property (as the
 Run tool window used it); 2025.3 deprecates it; from 2026.1 splitting is enabled only by
@@ -360,7 +369,7 @@ The UI is split into a Swing-free model and a thin Swing part, so the logic is t
 |---------------------------|------------|
 | `SandboxSession`, `SessionState` | `SandboxTabPanel` |
 | `HeaderModel`, `StagedChanges` | `SandboxHeaderPanel`, `SandboxTabPanel` |
-| `EmptyStateModel` | `HoleEmptyState` |
+| `EmptyStateModel` | `StartPage` (wired by `HoleEmptyState`) |
 | `SessionPresentation` (tab texts) | `HoleToolWindowView` |
 | `SandboxFormValidator`, `FormChecks` | `SandboxForm` |
 | `StartLocations`, `FavouriteStarter.storedStartPath`, `RecentExternalFolders` list logic | `FavouriteStarter` |

@@ -35,6 +35,7 @@ import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.BooleanSupplier;
 import java.util.function.Function;
+import java.util.function.Supplier;
 
 /**
  * The Hole tool window as a {@link SessionView}: one {@link Content} per session. Closing a tab is vetoed in
@@ -45,6 +46,9 @@ import java.util.function.Function;
  * delegates. So every tab has its own {@link SandboxContentListener}, and every call goes to the manager the tab is in
  * now. While the user drags a tab it is in no manager: a removal is then postponed until the tab is dropped, and a
  * selection is skipped.</p>
+ *
+ * <p>While there is no sandbox tab, the root manager holds the start page ({@link #attachStartPage}): a content
+ * without a title that cannot be closed and is no sandbox, so the root manager is not empty then.</p>
  *
  * <p>The tab body ({@link SandboxTabPanel} in the IDE) is the content's component and, being {@link Disposable}, is
  * disposed by the content itself; it is not registered as the content's disposer as well.</p>
@@ -65,6 +69,9 @@ final class HoleToolWindowView implements SessionView {
     /** Sessions whose tab left its manager to move to another one and has not arrived yet. */
     private final Set<SandboxSession> moving = new HashSet<>();
     private final Function<SandboxSession, Tab> tabs;
+    /** The start page, in the root manager while there is no sandbox tab; {@code null} when none is attached. */
+    @Nullable
+    private Content startPage;
 
     HoleToolWindowView(@NotNull Project project, @NotNull ToolWindow toolWindow, @NotNull SandboxSessionManager manager) {
         this(project, toolWindow.getContentManager(), manager, session -> new SandboxTabPanel(project, session, manager));
@@ -114,6 +121,20 @@ final class HoleToolWindowView implements SessionView {
         project.putUserData(CLICKED_PANE, pane == null ? null : new WeakReference<>(pane));
     }
 
+    /**
+     * Shows the page in the root manager whenever there is no sandbox tab.
+     *
+     * @param page  the start page
+     * @param focus the component to focus when the page is shown
+     */
+    void attachStartPage(@NotNull JComponent page, @NotNull Supplier<JComponent> focus) {
+        final Content content = ContentFactory.getInstance().createContent(page, "", false);
+        content.setCloseable(false);
+        content.setPreferredFocusedComponent(focus::get);
+        this.startPage = content;
+        updateStartPage();
+    }
+
     @Override
     public void add(@NotNull SandboxSession session) {
         final Tab panel = this.tabs.apply(session);
@@ -128,6 +149,8 @@ final class HoleToolWindowView implements SessionView {
         // before the add: the listener must join the manager that fires the add's selection
         this.listeners.put(session, new SandboxContentListener(content, session, this));
         targetPane().addContent(content);
+        // after the add: the platform hides a tool window whose root manager runs empty (see HoleToolWindowFactory)
+        updateStartPage();
         panel.connect(content);
         content.setPreferredFocusedComponent(panel::focusComponent);
     }
@@ -276,6 +299,27 @@ final class HoleToolWindowView implements SessionView {
         final SandboxContentListener listener = this.listeners.remove(session);
         if (listener != null) {
             listener.detach();
+        }
+        // later: the removal may be part of an unsplit that is still moving the remaining tabs
+        ApplicationManager.getApplication().invokeLater(this::updateStartPage, this.project.getDisposed());
+    }
+
+    /**
+     * Puts the start page into the root manager when there is no sandbox tab, and takes it out when there is one.
+     * Taken out without disposal: it comes back after the last tab.
+     */
+    private void updateStartPage() {
+        final Content page = this.startPage;
+        if (page == null || this.contentManager.isDisposed()) {
+            return;
+        }
+        final ContentManager current = page.getManager();
+        if (this.contents.isEmpty()) {
+            if (current == null) {
+                this.contentManager.addContent(page);
+            }
+        } else if (current != null) {
+            current.removeContent(page, false);
         }
     }
 
