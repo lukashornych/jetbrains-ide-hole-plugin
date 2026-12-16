@@ -18,7 +18,8 @@ All packages below are under `io.github.lukashornych.hole.idea`.
   a narrow editor of its own: the Network window's saved entries (`network.allow` / `network.hostGatewayDomains`,
   `hole.SettingsEntries`) and the Libraries window (`libraries`, `hole.SettingsLibraries`). Hole still names the
   files (`hole settings get|create`), only that one key is changed, unknown keys and the rest of the document are kept,
-  `profiles` is never touched, and the edit goes through the file's IDE document (`ui.settings.SettingsDocuments`). There is
+  `profiles` is never touched, and the edit goes through the file's IDE document (`ui.settings.SettingsDocuments`), which
+  is on disk when the edit returns (see [Threading](#threading)). There is
   no generic settings-content editor — see [the network ADR](../adr/2026-11-05-network-entries-saved-to-settings-by-the-plugin.md)
   and [the libraries ADR](../adr/2026-11-05-day-to-day-settings-editable-in-the-gui.md).
 - **No intermediate shell.** Every process — `hole start` included — is started from an argument list, never from a
@@ -319,6 +320,20 @@ the empty state of every open project.
   pooled-thread `Alarm` for debounced form checks (`SandboxForm`). Results are applied on the EDT with
   `invokeLater` (with `ModalityState.any()` where a modal dialog is open).
 - The CLI clients are blocking by design and say so in their Javadoc ("call off the EDT").
+- **A saved file is on disk before `hole` runs.** From IntelliJ IDEA 2026.2 the IDE writes a saved file to disk later,
+  on a background writer (`AsyncableLocalFileSystemImpl`, internal); `hole` reads the files on disk, so it could read
+  the old settings file right after a save (the Network window's and the Libraries window's `hole settings resolve`
+  after an edit, a restart). `SettingsDocuments.write` therefore follows `saveDocument` with a synchronous
+  `VirtualFile.refresh(false, false)` on the EDT: in these IDEs a synchronous refresh first writes everything still
+  queued (an explicit flush in the refresh, not a contract of the API), and it is public API in every supported IDE;
+  the platform's own flush (`AsyncableFileSystem`, `PersistentFSImpl.flushPendingUpdates`) is internal. 2025.2 writes
+  at once; the refresh then finds nothing to do. Any other file the plugin writes and then hands to `hole` follows the
+  same rule.
+- **A save that did not reach the disk is a failure.** A queued write that fails later (e.g. a read-only file the IDE
+  still takes for writable) is only logged by the IDE, and the document counts as saved. `SettingsDocuments.edit`
+  therefore reads the file back off the EDT and compares it with the saved text (line separators and a byte order
+  mark aside); a difference is returned as the reason (*… could not be saved to disk*), which the windows show like
+  any other failed save. 2025.2 reports such a save itself as well.
 - `ShellEnvironment.read()` blocks for the shell (at most 10 s; concurrent callers share one run), and `latest()`
   blocks until the first read ended, so `CliRunner.SHELL_ENVIRONMENT` must not be read on the EDT either. A start's
   read slower than 1 s shows a cancellable background progress (`readShowingProgress`).

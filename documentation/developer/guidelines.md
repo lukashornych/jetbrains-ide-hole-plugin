@@ -102,6 +102,11 @@ analyses or other working notes that are not committed. Extended documentation b
 - Keep logic Swing-free so it can be tested with plain JUnit; use `BasePlatformTestCase` only where the platform is
   really needed.
 - Test data must be anonymised: no real user paths, user names or customer project names.
+- Nothing may write into a temporary directory while the test deletes it. A `BasePlatformTestCase` that writes files
+  through the VFS (directly, not through `SettingsDocuments`, which waits for the disk) refreshes them before
+  `tearDown` deletes them, because IntelliJ IDEA 2026.2+ writes them later (see
+  [architecture — threading](architecture.md#threading)); a session test waits for the poller's executor, its
+  background executor and every `hole start` process (`SandboxSessionTest`) before JUnit deletes its `@TempDir`.
 
 ## Sibling plugin
 
