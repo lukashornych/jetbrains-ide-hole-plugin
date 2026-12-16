@@ -33,6 +33,7 @@ filename date that disagrees with `date:`.
 
 | Date | Record | Kind | Status | Refs |
 |------|--------|------|--------|------|
+| 2026-12-16 | [Both Hole plugins are developed together through a per-repository twin skill that ports business behaviour, not code](2026-12-16-both-plugins-developed-together-through-the-twin-skill.md) | process | accepted | — |
 | 2026-12-16 | [A selection or files go to the agent as an @ reference typed into the tab's terminal, from an intention, the context menus, the diff viewer and the selection toolbar](2026-12-16-selection-and-files-go-to-the-agent-through-the-terminal.md) | feature | accepted | — |
 | 2026-12-14 | [Builtin agent defaults keep file links in the IDE — a Codex argument and a Claude Code variable passed through hole start --env](2026-12-14-builtin-agent-defaults-keep-file-links-in-the-ide.md) | feature | accepted | PR #19 |
 | 2026-12-04 | [Agent sessions are tracked through a SessionStart hook, with the agent's folder found from hole settings resolve behind a version gate](2026-12-04-agent-sessions-tracked-through-a-hook-and-hole-settings-resolve.md) | feature | accepted | — |
