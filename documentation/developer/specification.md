@@ -491,6 +491,149 @@ table line. A horizontal rule (`├───┼───┤`) starts a new table
 
 Other layouts (a path split across columns, other programs' own wrapping) are not joined.
 
+### Send a selection to the agent
+
+Selected lines of an editor go to the agent of a running sandbox as a reference with a note, without copying them by
+hand.
+
+1. Select text in a text editor and open *Show Context Actions* (`⌥↵` / `Alt+Enter`) or click the bulb. The list
+   contains **Hole: Send Selection to Sandbox…** whenever the selection is not empty, whether a sandbox runs or not.
+2. Choosing it opens the **Send to Agent** dialog (modal, centred) in the IDE window of that editor:
+   - **Reference** (read-only): an `@` mention, `@<path>:<first>-<last>`, or `@<path>:<line>` for one line; lines
+     are 1-based, a selection that ends at the start of a line leaves that line out. The path is relative to the
+     chosen sandbox's project directory when the file is inside it, else absolute.
+   - **Sandbox**: the running agent tabs of that window's Hole tool window (mode *agent*, state *running*; Debug
+     Shells and starting, stopping or exited tabs do not count), shown as
+     `<agent> · <terminal title> · <instance ID> — <folder>` (the title once the agent set one); preselected is the
+     tool window's selected tab when it is one of them, else the first. **When none runs**, the dialog says *No
+     agent is running in the Hole tool window. Start one to send a note.*, the note cannot be typed and *Send* is
+     disabled. The list is the one of the moment the dialog opened.
+   - **Note**: a text area with the focus, at most 8,192 characters (UTF-16 code units); it may be empty, then only
+     the reference is sent.
+   - **Send** (`⌘↵` / `Ctrl+Enter`); `Escape` or closing the dialog cancels.
+3. *Send* types into the chosen tab, as one bracketed paste, and presses Enter:
+   ```
+   <reference>
+   <note>
+   ```
+   Line breaks are sent as LF; control characters other than LF and TAB are removed from the note and the path. The
+   dialog closes and the tool window comes to the front with that tab selected.
+4. Nothing is typed, and the user is told why, when
+   - the tab ended or restarted meanwhile (another instance ID): *The sandbox <id> is no longer running.*
+   - the program in the tab has not asked for bracketed paste (the agent is still starting, or the tab is not at an
+     agent's input): *The agent in <id> is not ready for input.*
+
+   When the send is not confirmed within 10 s, the dialog stays open and a warning *Note not confirmed* asks to
+   check the sandbox before sending again (the note may still arrive). A file path longer than 4,096 bytes is
+   refused.
+
+Text already typed in the agent's input goes out together with the note. Claude Code queues a message sent while it
+works; Codex takes it as steering. A file outside the project directory is referenced by its host path, which means
+something inside the sandbox only when a library mounts it at the same path.
+
+> **IntelliJ:** the action is an intention (*Settings › Editor › Intentions*, category *Hole*), offered in every
+> language and also in a read-only file, for a file with a path on the host — not for a file inside an archive or one
+> that exists only in memory. With several carets it takes the first selection in the document, as *Send to Hole…*
+> does. Neither entry is offered on Windows, where the plugin runs no sandboxes. The plugin opens the dialog itself,
+> in the window the action was invoked in, also when that window's Hole tool window was never opened (the dialog
+> then says that no agent runs). A refusal of step 4 and *Note not confirmed* show in the dialog, which stays open
+> and keeps the note; *Send* closes the dialog once the terminal has taken the text. Whether the program asked for
+> bracketed paste is read from the tab's terminal emulator. In a diff viewer the intention is listed only on a side
+> that shows the file on the disk; see *Send from the diff viewer and the Changes view*. While an agent runs, the
+> IDE's floating selection toolbar has a button for the same action; see *Send button at the selection*.
+
+> **IntelliJ:** a project opened through a symbolic link gets absolute references: Hole lists the sandbox's project
+> directory by its real path, while the IDE gives the file's path through the link, so the file is not recognised as
+> inside it.
+
+### Send files to the agent
+
+Files and folders selected in the Project view, or the file of an editor tab, go to the agent the same way.
+
+1. The context menus of the Project view, of an editor tab and of the editor have **Send to Hole…** (with the Hole
+   tool window's icon). In the editor it sends the selected lines (the first selection) like *Hole: Send Selection
+   to Sandbox…*, or the file without lines when nothing is selected. It is also in Find Action, where it acts on the
+   focused editor like the editor's menu, and with nothing to send only says *Select files or folders in the Project
+   view, or text in an editor, to send them to a sandbox.*
+2. Choosing it opens the **Send to Agent** dialog, as for a selection, with these differences:
+   - **Reference** (read-only) for one file or folder, **References** (read-only, up to four lines, then it scrolls)
+     for more: one `@` mention per line, `@<path>`, relative to the chosen sandbox's project directory when inside
+     it, else absolute. A folder ends with `/`; the project directory itself is `@./`. There are no line numbers.
+   - The note's placeholder speaks of *these files*.
+3. *Send* types the mentions, one per line, and the note under them, as one bracketed paste followed by Enter;
+   everything else (cleaning, refusals) is as for a selection.
+
+At most 100 files and folders whose absolute paths take at most 8 KiB together go at once (about 60 files of a deep
+source tree); with more, a warning says *Too many files to send at once: select at most 100 files and folders, with
+paths of at most 8 KiB together.* and no dialog opens.
+
+> **IntelliJ:** the entry sits below the copy and paste entries of the three menus, and next to the IDE's own *Add
+> to Agent Context* in an IDE that has it (2026.3 with the bundled agent plugin; that entry feeds the IDE's agent
+> chat, not a sandbox). It is an action of the Keymap, so it can get a shortcut. From Find Action or a shortcut it
+> acts on what had the focus: the editor, else the files selected there (e.g. in the Project view). The file of an
+> editor is the file of its document. Files without a path on the host are left out; a context menu with nothing left
+> does not show the entry. The dialog opens without bringing the tool window to the front first; it comes to the
+> front after *Send*, as for a selection.
+
+### Send from the diff viewer and the Changes view
+
+> **IntelliJ:** a section of this plugin only. In OpenIDEA the diff panes' menu takes no plugin entries and a command
+> never gets a diff pane as its editor (its *Known limitations*), and its plugin API has no menu for the changed
+> files of the commit view, so the OpenIDEA plugin cannot offer this.
+
+*Send to Hole…* is also in the context menu of the editors of a diff viewer and in the context menu of the Changes
+view, that is the tree of local changes in the Commit tool window. It sends only what is a file on the disk now.
+
+1. **Side-by-side viewer.** On a side that shows the file on the disk (the working tree side of a local change, the
+   local file of *Compare with Branch* or *Compare with Revision*, both sides when two files are compared), the entry
+   sends the selected lines, or the file without lines when nothing is selected, as in an editor.
+2. **Unified viewer.** When one of the two compared contents is the file on the disk, the entry sends the selected
+   lines that exist in that file: lines of the other content inside the selection (the removed lines) are skipped and
+   the reference runs from the first to the last line that remains. With nothing selected it sends the file without
+   lines. A selection of removed lines only sends nothing, and a notification says *The selected lines are not in
+   the file on the disk.* When both compared contents are files on the disk, the file whose lines the viewer
+   numbers is sent (by default the right one), and the lines of the other file count as removed lines. While the
+   viewer is still computing the differences, the entry sends the file without lines.
+3. **A revision is never sent**: the base side of a local change, both sides of a committed change (Git log, file
+   history), a deleted file. There the entry is shown disabled, and its description reads *This side of the diff
+   shows a revision, not a file on the disk.* From Find Action or a shortcut the same sentence comes as a
+   notification.
+4. **Changes view.** In the tree of local changes of the Commit tool window the entry sends the selected files like
+   the Project view does, without lines. Deleted files are left out; with nothing left the entry is not shown. The
+   entry is not in the trees that show the files of an existing commit (Git log, file history, committed changes):
+   those are revisions.
+
+The dialog, the limits and the refusals are those of *Send files to the agent*. *Hole: Send Selection to Sandbox…*
+(`⌥↵`) is listed in a diff editor only on a side that shows the file on the disk, and not in the unified viewer.
+A diff that is open as an editor tab has no *Send to Hole…* in the menu of its tab (the tab is not a file).
+
+### Send button at the selection
+
+> **IntelliJ:** a section of this plugin only. OpenIDEA editors take no plugin toolbar or button at the selection (a
+> plugin's popups open centred, and its overlay buttons have fixed anchors, none at the selection), so the OpenIDEA
+> plugin cannot offer this.
+
+The small toolbar the IDE floats over selected text has a button with the Hole icon and the tooltip **Hole: Send
+Selection to Sandbox…**. It opens the *Send to Agent* dialog for the selected lines, exactly as the context action of
+the same name does (with several carets: the first selection in the document).
+
+1. **When it shows.** Only while an agent runs in that window's Hole tool window (a tab in mode *agent* and state
+   *running*; Debug Shells and starting, stopping or exited tabs do not count) **and** text is selected in a file
+   with a path on the host. Otherwise the toolbar comes up without the button. This is the one entry that follows
+   the sandboxes: the context action and *Send to Hole…* in the menus are offered always, a button at every
+   selection of every project would not be bearable. The plugin decides from what it already holds in memory: it
+   calls no Hole command and reads no file for it, so selecting text costs nothing more with the plugin installed.
+2. **Where it shows.** The toolbar is the IDE's, so the button is where the IDE floats one: in the languages that
+   have a floating code toolbar (in IntelliJ IDEA for example Java, Kotlin, XML, JSON, YAML, properties and shell
+   scripts; in 2026.3 also JavaScript, TypeScript, HTML, CSS and SQL) and in the formatting toolbar of Markdown
+   files. The IDE floats no toolbar, so there is no button, in plain text and in languages without such a toolbar,
+   in a diff viewer, in a read-only file, inside a code block, a code span or an HTML block of a Markdown file, and
+   while a live template is active. *Hole: Send Selection to Sandbox…* (`⌥↵`) and *Send to Hole…* work there as
+   everywhere.
+3. **Turning it off.** The plugin has no setting for the button. *Customize…* in the toolbar's menu removes the
+   button alone; the toolbar's own *Disable* and *Settings › Advanced Settings › Editor* (the floating code toolbar,
+   and for Markdown its floating toolbar) hide the whole toolbar.
+
 ### New Sandbox dialog
 
 The dialog always opens with **default values** (no memory of previous ad-hoc values), so an ad-hoc start is a single

@@ -1,7 +1,7 @@
 ---
 title: The plugin interprets OSC 52 clipboard writes from the sandbox output itself, always on, never answering reads
 date: 2026-11-11
-updated: 2026-11-11 16:00
+updated: 2026-12-16 12:00
 status: accepted
 kind: feature
 issues: []
@@ -9,7 +9,7 @@ prs: []
 areas: [src/main/java/io/github/lukashornych/hole/idea/session, src/test/resources/fake-hole]
 supersedes: []
 superseded-by: []
-relates: []
+relates: [2026-12-16-selection-and-files-go-to-the-agent-through-the-terminal]
 ---
 
 # The plugin interprets OSC 52 clipboard writes from the sandbox output itself, always on, never answering reads

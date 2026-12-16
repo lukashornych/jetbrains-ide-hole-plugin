@@ -28,11 +28,13 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.BooleanSupplier;
 import java.util.function.Function;
 
 import static io.github.lukashornych.hole.idea.testutil.Waiting.waitUntil;
@@ -514,6 +516,13 @@ class SandboxSessionManagerTrackingTest {
 
         @Override
         public void remove(@NotNull SandboxSession session) {
+        }
+
+        @Override
+        public @NotNull CompletableFuture<NoteOutcome> type(
+            @NotNull SandboxSession session, @NotNull String message, @NotNull BooleanSupplier sameProcess
+        ) {
+            return CompletableFuture.completedFuture(NoteOutcome.NOT_READY);
         }
     }
 

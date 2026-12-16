@@ -138,6 +138,20 @@ public final class FakeHole {
     }
 
     /**
+     * Returns what `start` read from its terminal with {@code FAKE_HOLE_BRACKETED_PASTE=1}; empty before anything
+     * arrived.
+     */
+    @NotNull
+    public String input() {
+        final Path log = this.stateDirectory.resolve("input.log");
+        try {
+            return Files.exists(log) ? Files.readString(log) : "";
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+
+    /**
      * Returns the argument lines of all invocations so far.
      */
     @NotNull

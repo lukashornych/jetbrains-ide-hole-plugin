@@ -53,9 +53,9 @@ All packages below are under `io.github.lukashornych.hole.idea`.
 | `process` | `CliRunner` runs short-lived, non-interactive commands with captured output and a timeout; `ExecutableLocator` resolves executables on the user's `PATH`; `ShellEnvironment` reads the user's shell environment. `CliRunner` is not used for `hole start`. |
 | `hole` | One client per Hole command (`HoleListClient`, `HoleSettingsClient`, `HoleSettingsResolveClient`, `HoleModifyClient`) with its parser; `HoleExecutable` locates and probes `hole`; `HoleCommandBuilder` builds every argument list; `HolePaths` is the plugin's only copy of Hole's path rules (`internal/hostenv`); `InstanceIdGenerator`; `MetadataPoller`. |
 | `agent` | Session tracking of Claude Code and Codex: `AgentKind` (folders, hook and resume arguments), `AgentHome` (the host folder of the sessions, from the resolved settings by Hole's mount rules), the session readers `ClaudeSessions` / `CodexSessions` (bounded, lenient reads of the agents' undocumented files), `AgentArgsConflict`. Depends on `hole` and `model` only. |
-| `session` | The lifecycle of one sandbox (`SandboxSession`) and of all sandboxes of a project (`SandboxSessionManager`); the pty (`HoleTerminalRunner`, `HoleTtyConnector`); process-group signals (`ProcessSignaller`); image paste folders (`PasteDirectory`, `PasteStore`); session hook folders (`SessionHookFolder`) and the resume decision (`SessionTracking`, `ResumePolicy`, `ResumeDecision`); clipboard writes (`Osc52Parser`, `ClipboardSink`). |
+| `session` | The lifecycle of one sandbox (`SandboxSession`) and of all sandboxes of a project (`SandboxSessionManager`); the pty (`HoleTerminalRunner`, `HoleTtyConnector`); process-group signals (`ProcessSignaller`); image paste folders (`PasteDirectory`, `PasteStore`); session hook folders (`SessionHookFolder`) and the resume decision (`SessionTracking`, `ResumePolicy`, `ResumeDecision`); clipboard writes (`Osc52Parser`, `ClipboardSink`); the text and the targets of a note to the agent (`NoteReference`, `NoteText`, `NoteTargets`, `NoteOutcome`). |
 | `storage` | `PersistentStateComponent` services: plugin settings, favourites of both scopes and the recent external folders (`RecentExternalFolders`). Null handling of persisted state lives here. |
-| `ui` | Tool window, sandbox tabs and their header, New Sandbox / Edit Favourites dialogs with the shared `SandboxForm`, favourite starts (`FavouriteStarter`: the stored project path, or a location popup — an action group popup for its titled separators, grey paths and inline X — with the project root, git worktrees and external folders from `StartLocations`), settings page, notifications, terminal path links and image paste key handling. |
+| `ui` | Tool window, sandbox tabs and their header, New Sandbox / Edit Favourites dialogs with the shared `SandboxForm`, favourite starts (`FavouriteStarter`: the stored project path, or a location popup — an action group popup for its titled separators, grey paths and inline X — with the project root, git worktrees and external folders from `StartLocations`), settings page, notifications, terminal path links and image paste key handling; sending to the agent: the intention `SendSelectionIntention`, the action `SendToHoleAction` with its resolver `SendSource` and the diff part `DiffLines`, the floating selection toolbar's groups (`SelectionToolbarGroups`, `CodeToolbarCustomizer`, `MarkdownToolbarCustomizer`), the dialog (`SendToAgent`, `SendToAgentModel`, `SendToAgentDialog`) and `NoteTyper`. |
 | `ui/settings` | `SettingsDocuments` reads and changes a sandbox's settings files through their IDE documents (`hole settings get\|create` names them) for the Network and Libraries windows, and `ProfileSources` resolves the sandbox's merged settings for the entries of its profile; a leaf package, so `ui`, `ui/network` and `ui/library` depend on it without a cycle. |
 | `ui/network` | The runtime Network window over `hole modify`; `SettingsEntrySaver` reads and changes its entries in the settings files (`hole.SettingsEntries` edits the JSON). |
 | `ui/library` | The Libraries window: `LibraryFiles` reads both settings files as Hole merges them and adds, changes or removes a library (`hole.SettingsLibraries` edits the JSON); `LibraryTableModel` builds the rows (sources, *restart to apply* marks against the per-instance snapshot the tab keeps, duplicate warnings). |
@@ -68,8 +68,18 @@ nothing. `session` holds no Swing code — it talks to the tool window through t
 
 Services are light services (`@Service`), obtained through their static `getInstance()` methods:
 `HoleExecutable`, `ShellEnvironment`, `MetadataPoller`, `HolePluginSettings` and `GlobalFavouritesService` at application level,
-`SandboxSessionManager` and `ProjectFavouritesService` at project level. `plugin.xml` registers only the tool
-window, the notification group and the settings page.
+`SandboxSessionManager` and `ProjectFavouritesService` at project level. `plugin.xml` registers the tool window, the
+notification group, the settings page, the intention *Hole: Send Selection to Sandbox…* and the action
+`Hole.SendToHole` (*Send to Hole…*) in the editor, editor tab, Project view and diff editor menus. The optional
+descriptor `hole-vcs.xml` (loaded with `com.intellij.modules.vcs`: part of the core in 2025.2, the bundled, disableable
+*Version Control* plugin in 2026.3) adds the same action to `ChangesViewPopupMenu`; it holds only that group
+reference, no class.
+The action is also the button of the IDE's floating selection toolbars: `CodeToolbarCustomizer` (a
+`dynamicActionConfigurationCustomizer` in `plugin.xml`) joins `Floating.CodeToolbar.Extensions` when it exists
+(2026.3; every code toolbar includes it), else `Floating.CodeToolbar` (2025.2); `MarkdownToolbarCustomizer`, registered
+by the optional `hole-markdown.xml` (loaded with `org.intellij.plugins.markdown`), joins `Markdown.Toolbar.Floating`
+only when that group does not already include `Extensions` (2026.3 does), so Markdown shows one button. The logic is
+in `SelectionToolbarGroups`; no descriptor names a floating toolbar group.
 
 ## Locating and probing Hole
 
@@ -208,6 +218,21 @@ to the pty and consumes it: otherwise the platform's internal `TerminalEscapeKey
 pre-key handlers, moves the focus to the editor in every tool window but Terminal while the program draws in the main
 screen buffer (as Claude Code does).
 
+**Notes to the agent.** *Hole: Send Selection to Sandbox…* and *Send to Hole…* both end in `SendToAgent.open`, which
+checks the limits and opens the dialog with `NoteTargets.of(manager.sessions())`; `SendSource` decides what the action
+sends from its place (the editor's **document** file, never `VIRTUAL_FILE`) for `update` and `actionPerformed` alike.
+An editor whose document is not a local file goes to `DiffLines` when the context has a `DiffDataKeys.DIFF_VIEWER`:
+a `UnifiedDiffViewer` with a local content sends that file, its selected merged lines mapped with
+`transferLineFromOnesideStrict(Side, int)` (removed lines skipped; none left → a balloon); any other diff editor is a
+revision — the entry is disabled with the reason as its description, never today's file from
+`DocumentContent.getHighlightFile()`. A local side of a side-by-side viewer needs no diff code: its editor's document is
+the file's own. The selection and the mapping are read only in `actionPerformed`.
+*Send* goes `SandboxSessionManager.sendNote` (refuses a session that is gone, not a running agent, or runs another
+instance than the dialog listed) → `SessionView.type` → the tab → `NoteTyper`, bound to the tab's current widget and
+replaced with it on a restart. `NoteTyper` reads jediterm's `BracketedPasteMode` and **refuses** without it instead of
+typing plain like the image paste: a note's line breaks would arrive as Enter keys. It writes through the widget's
+connector, never `getTerminalStarter()` (deprecated). The note, the paths and the message are never logged.
+
 jediterm has no OSC 52, so clipboard writes are found in the output tap: every `SandboxSession` attempt (one `hole
 start` process) owns an `Osc52Parser`, a streaming state machine that survives a sequence split across reads, skips
 other OSCs without buffering them and stops buffering at the limit. A new process (retry, restart) gets a fresh
@@ -298,6 +323,19 @@ the empty state of every open project.
   blocks until the first read ended, so `CliRunner.SHELL_ENVIRONMENT` must not be read on the EDT either. A start's
   read slower than 1 s shows a cancellable background progress (`readShowingProgress`).
 - View calls of `SandboxSessionManager` and its session list are confined to its UI executor (the EDT in the IDE).
+- A note is written on a pooled thread, because a pty write blocks while the program does not read. The writes of one
+  widget are chained on one future (`NoteTyper`), so each Enter — 50 ms after its paste, and only while the same
+  instance runs — stays behind its paste and two notes keep their order. The modal dialog gets the answer back with
+  `invokeLater(…, ModalityState.any())`; with the default modality it would wait until the dialog closed. A javax
+  `Timer` turns a send still unanswered after 10 s into *Note not confirmed*.
+- **The cost rule of an action in an always-updated toolbar.** `SendToHoleAction.update` in the floating selection
+  toolbar (`EDITOR_FLOATING_TOOLBAR`) runs for every selection and while the toolbar is shown, on a background
+  thread. It reads memory only, cheapest first, and hides at the first "no": the OS flag and the project;
+  `project.getServiceIfCreated(SandboxSessionManager.class)` (never `getInstance`, which would create the manager in
+  every project where text is selected); `SandboxSessionManager.hasRunningAgent()`, which iterates the copy-on-write
+  list without a copy or a snapshot; the editor's `hasSelection()`; the document's file and `isInLocalFileSystem()`.
+  No resolver, path, `toNioPath`, disk access, `hole` command, PSI, settings, log line, cache or listener; the
+  reference is built in `actionPerformed`. A future action in such a toolbar follows the same rule.
 
 ## Testability
 
@@ -316,6 +354,7 @@ The UI is split into a Swing-free model and a thin Swing part, so the logic is t
 | `SettingsEntries` (settings JSON edit) | `SettingsEntrySaver` (IDE document) |
 | `SettingsLibraries` (settings JSON edit, Hole's merge per literal key) | `LibraryFiles`, `ui/settings/SettingsDocuments` (IDE document) |
 | `LibraryTableModel` rows, `LibrariesDialog.removeQuestion` / `hint` | `LibrariesDialog`, `LibraryInputDialog` |
+| `NoteText`, `NoteTargets`, `SendToAgentModel` (texts, sandbox choice, pending / refused / not confirmed / closed), `SendSource` (what is sent from where), `DiffLines.map` (unified diff lines → lines of the file on the disk), `SelectionToolbarGroups` (which toolbar groups are joined, on stand-in groups) | `SendToAgentDialog`, `SendToHoleAction`, `SendSelectionIntention`, `CodeToolbarCustomizer`, `MarkdownToolbarCustomizer` |
 | `SessionTrackingConsent` (when to ask, texts), `AgentSessionListModel` (rows), `SessionPopupStep` (items, answer) | `SessionTrackingConsentDialog`, `SessionPopupQuestion`, `HoleSettingsConfigurable` |
 
 `SessionServices` bundles what a session needs from outside (pty runner, signaller, metadata source, ID generator,

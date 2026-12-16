@@ -9,6 +9,7 @@
 #   calls.log             one line per invocation (the arguments), so tests can count polls
 #   leftovers/<id>        `start --instance-id <id>` fails like Hole with leftovers of an abandoned sandbox
 #   child.pid, child.int  written by the FAKE_HOLE_CHILD child: its PID, and a marker when SIGINT reached it
+#   input.log             what `start` read from its terminal (FAKE_HOLE_BRACKETED_PASTE)
 #   modify/<id>/<setting> runtime entries `hole modify … add` recorded for an instance, one per line
 #
 # Behaviour switches (environment):
@@ -24,6 +25,10 @@
 #                               after the instance ID, like Claude Code's `/copy`; the base64 is unwrapped (`tr -d`,
 #                               GNU `base64` wraps at 76 columns)
 #   FAKE_HOLE_EXIT_AFTER=S      `start` ends by itself after S seconds with exit code 0 (like `/exit`)
+#   FAKE_HOLE_BRACKETED_PASTE=1 `start` asks for bracketed paste (`ESC [ ? 2004 h`, like an agent at its input) right
+#                               after the instance ID, and appends what it reads from its terminal to `input.log` in
+#                               the state directory. In a pty the input is cooked: echoed, delivered line by line (a
+#                               line reaches the log with its Enter), CR turned into LF, the paste markers kept as bytes
 #   FAKE_HOLE_LIST_DELAY=S      `list` sleeps S seconds before answering (concurrency tests)
 #   FAKE_HOLE_REQUIRE_LIBRARIES=1  `start` fails when the host directory of a `--library PATH[:MOUNT][:rw]` is
 #                               missing (Hole only warns), so a test sees that the directory existed at the start
@@ -348,8 +353,10 @@ cmd_start() {
     project_name="$(basename "$project_path")"
     started_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 
+    reader=""
     # before the instance is registered, like Hole: a SIGINT right after the registration still tears it down
     teardown() {
+        if [ -n "$reader" ]; then kill "$reader" 2>/dev/null; fi
         write_instance "$file" stopping
         echo "Destroying sandbox $id..."
         sleep 0.3
@@ -372,11 +379,19 @@ cmd_start() {
     if [ -n "${FAKE_HOLE_SESSION_EVENT:-}" ] && [ -n "$session_dir" ]; then
         printf '%s\n' "$FAKE_HOLE_SESSION_EVENT" >> "$session_dir/events.jsonl"
     fi
+    if [ "${FAKE_HOLE_BRACKETED_PASTE:-}" = "1" ]; then
+        printf '\033[?2004h'
+        # a background job of a non-interactive shell reads /dev/null unless its stdin is given explicitly
+        exec 3<&0
+        cat <&3 >> "$state/input.log" &
+        reader=$!
+    fi
     if [ -n "${FAKE_HOLE_OSC52:-}" ]; then
         printf '\033]52;c;%s\007' "$(printf '%s' "$FAKE_HOLE_OSC52" | base64 | tr -d '\n')"
     fi
 
     if [ -n "${FAKE_HOLE_START_EXIT:-}" ]; then
+        if [ -n "$reader" ]; then kill "$reader" 2>/dev/null; fi
         rm -f "$file"
         error "fake start failure"
         exit "$FAKE_HOLE_START_EXIT"

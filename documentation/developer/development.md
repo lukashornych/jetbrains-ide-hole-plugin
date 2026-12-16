@@ -51,8 +51,13 @@ implements just enough of Hole 2.6.0: `start`, `list [--json] [--no-gc] [id]`, `
 `start --env KEY=VALUE` (rejected as an unknown option below 2.9.0). Its state lives in `$FAKE_HOLE_STATE_DIR` (running instances as `hole list --json` objects, a call log,
 recorded `modify` entries), and its behaviour is switched by environment variables (`FAKE_HOLE_MODE=old`,
 `FAKE_HOLE_START_EXIT`, `FAKE_HOLE_HANG`, `FAKE_HOLE_CHILD`, `FAKE_HOLE_SESSION_EVENT` — the agent's session hook
-writing into the mounted session folder —, …). The full list of switches is documented in the
+writing into the mounted session folder —, `FAKE_HOLE_BRACKETED_PASTE` — an agent at its input that asks for bracketed
+paste and logs what it reads to `input.log` —, …). The full list of switches is documented in the
 script's header — read it before writing a test.
+
+The test suite relies on the bundled Markdown plugin being loaded on the test platform (it is, on 2025.2 and 2026.3,
+without a `bundledPlugin` line): `SelectionToolbarGroupsTest` asserts that `Markdown.Toolbar.Floating` exists and
+shows the Hole button exactly once.
 
 Tests use it through `testutil/FakeHole`, which installs the script into a temporary directory and provides the
 executable and a minimal process environment. That way the real code paths run end to end — process spawning in a
@@ -112,4 +117,20 @@ Code's full-screen mouse wheel needs 2025.3+). The default `runIde` task is disa
 can be tested by pointing the setting at its binary. Things worth checking by hand after UI changes: light and dark
 theme, a sandbox start and stop, restart from the header, the Network window, image paste with a screenshot on the
 clipboard, copy to the clipboard (`/copy` in Claude Code, including an answer longer than the screen; in a debug shell
-`printf '\e]52;c;%s\a' "$(printf 'žluťoučký' | base64)"` copies, `printf '\e]52;c;?\a'` types nothing back).
+`printf '\e]52;c;%s\a' "$(printf 'žluťoučký' | base64)"` copies, `printf '\e]52;c;?\a'` types nothing back). Sending
+to the agent: `⌥↵` on a selection and *Send to Hole…* in the editor, editor tab and Project view menus and in Find
+Action, a multi-line note sent once with `⌘↵` / `Ctrl+Enter`, *not ready* while the agent still starts, *no longer
+running* after a restart while the dialog is open, two project windows (each dialog lists only its own agents), and
+the place of the entry next to the IDE's *Add to Agent Context* (2026.3) and under *Copy / Paste Special* (2025.2).
+In the diff viewer and the Changes view, on 2025.2 and 2026.3: the local side of a side-by-side diff sends its lines
+and the base side shows the entry disabled; the unified viewer with unchanged and added lines, a selection that spans
+removed lines, removed lines only (balloon) and nothing selected; an added file, a deleted file, a commit from the Git
+log and from file history (disabled), *Compare with Branch*; no entry in the menu of a diff's editor tab; `⌥↵` on a
+local side, a revision side and in the unified viewer; the Changes view with one, several and only deleted files; and
+the Hole plugin loading with the *Version Control* plugin disabled (2026.3). The floating selection toolbar, on 2025.2
+and 2026.3: one Hole button with the tooltip *Hole: Send Selection to Sandbox…* in a Java, Kotlin, XML and Markdown
+file (on 2026.3 also JavaScript or TypeScript, HTML and SQL) — exactly one in Markdown — only while an agent runs, and
+none with only a Debug Shell or a starting tab, in plain text, a diff, a read-only file or a Markdown code fence; whether it
+appears without reselecting once an agent reaches *running*; *Customize…* removes it alone; the Hole plugin loads with
+the Markdown plugin disabled; and selecting text in a source file of 20,000 lines or more stays as fast as without the
+plugin, with nothing in the log.

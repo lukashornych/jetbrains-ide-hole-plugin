@@ -42,6 +42,11 @@ network policy. This plugin gives Hole a home in the IDE:
   your clipboard,
 - **agent sessions** — for Claude Code and Codex, the start offers the sessions of the project to continue, and
   *Restart* continues the session the sandbox was running (opt-in per agent, Hole 2.8.0 or newer),
+- **send a selection or files to the agent** — `⌥↵` / `Alt+Enter` on selected lines offers *Hole: Send Selection to
+  Sandbox…*, and *Send to Hole…* in the context menus of the editor, an editor tab and the Project view — also in the
+  diff viewer and the Changes view — sends lines, files or folders; a short dialog adds a note and types
+  `@path:lines` with it into a running agent; while an agent runs, the IDE's floating selection toolbar has a Hole
+  button for the same,
 - **copy to the clipboard** — `/copy` in Claude Code (and other programs that copy through OSC 52) puts the text into
   your clipboard,
 - clickable file paths in the agent's output, also when the agent wraps a long path over two lines or in a table
@@ -93,6 +98,22 @@ whose `+` you clicked.
 
 Closing a tab stops its sandbox. When Hole fails to start, the tab stays open with Hole's output, so you can read the
 error.
+
+### Sending code to the agent
+
+Select lines in an editor and press `⌥↵` / `Alt+Enter`, then *Hole: Send Selection to Sandbox…*; or right-click files
+and folders in the Project view, an editor tab or the editor and choose *Send to Hole…*. The *Send to Agent* dialog
+shows the reference (`@src/Main.java:12-18`, relative to the sandbox's project), lets you pick a running agent and add
+a note, and *Send* (`⌘↵` / `Ctrl+Enter`) types both into the agent's input and submits them. Text you had already typed
+in the agent's input goes out together with the note. A file outside the project is referenced by its path on your
+machine, which the agent can open only when a library mounts it at the same path.
+
+While an agent runs, the small toolbar the IDE floats over selected text (in Java, Kotlin, Markdown and the other
+languages that have one) also has a Hole button that does the same. *Customize…* in that toolbar's menu removes it.
+
+*Send to Hole…* also works in a diff and in the Changes view of the Commit tool window, for what is a file on your disk
+now: the local side of a diff (in the unified viewer, the selected lines that exist in the file) and the changed files.
+A revision shown in a diff — the base side, a commit from the Git log — is not sent; the entry is greyed out there.
 
 ### Agent sessions
 

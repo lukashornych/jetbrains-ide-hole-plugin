@@ -101,6 +101,25 @@ class FakeHoleScriptTest {
     }
 
     @Test
+    void startAsksForBracketedPasteAndLogsItsInput() throws Exception {
+        this.hole.environment().put("FAKE_HOLE_BRACKETED_PASTE", "1");
+        final Process process = start("abc123");
+        waitForStatus("abc123", InstanceStatus.RUNNING);
+
+        process.getOutputStream().write("\033[200~@a.md:3\nWhy?\033[201~\n".getBytes(StandardCharsets.UTF_8));
+        process.getOutputStream().flush();
+
+        final long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+        while (!this.hole.input().contains("Why?") && System.nanoTime() < deadline) {
+            Thread.sleep(50);
+        }
+        assertEquals("\033[200~@a.md:3\nWhy?\033[201~\n", this.hole.input());
+        assertTrue(output(process).contains("Instance ID: abc123\n\033[?2004h"), output(process));
+        assertEquals(0, UnixProcessManager.sendSignal((int) process.pid(), UnixProcessManager.SIGINT));
+        assertTrue(process.waitFor(10, TimeUnit.SECONDS), "the reader does not keep it alive");
+    }
+
+    @Test
     void startFailureExitsWithConfiguredCode() throws Exception {
         this.hole.environment().put("FAKE_HOLE_START_EXIT", "1");
         final Process process = start("abc123");

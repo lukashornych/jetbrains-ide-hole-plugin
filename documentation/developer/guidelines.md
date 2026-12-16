@@ -33,6 +33,20 @@ only way from 2026.1, called reflectively because 2025.2 lacks it). The method i
 `verifyPlugin` reports the deprecated key on 2025.3+; that warning is expected, any other one is not. Never add a
 second exception without a record in `documentation/adr/`.
 
+An optional descriptor (`<depends optional="true" config-file=…>`, e.g. `hole-vcs.xml` on `com.intellij.modules.vcs`)
+holds group references only, or (`hole-markdown.xml` on `org.intellij.plugins.markdown`) a plugin class that names
+the other plugin's groups by id and none of its classes. No class reachable from the main descriptor may use a class
+of an optional module (for VCS e.g. `VcsDataKeys`): in 2026.3 *Version Control* is a plugin that can be disabled, and
+the class would then fail to load. Read what such a menu offers through `CommonDataKeys` instead. A Markdown class
+would also need a `bundledPlugin` line in the build.
+
+The floating selection toolbars are joined at run time (`SelectionToolbarGroups`), not with `<add-to-group>`: their
+group ids differ between IDE versions (`Floating.CodeToolbar.Extensions` exists only from 2026.3), and an
+`<add-to-group>` on a missing group is an error attributed to the plugin at every start. The customizers implement the
+clean `DynamicActionConfigurationCustomizer` (EP `dynamicActionConfigurationCustomizer`), never the internal
+`ActionConfigurationCustomizer`. They run inside the `ActionManager`'s constructor, so they use only the manager they
+are handed and the `add`/`remove` overloads that take it, and ask a group by child ids (a group may hold a stub).
+
 ## Java conventions
 
 - Modern Java: records for value types, `final` classes unless designed for extension, `final` local variables,

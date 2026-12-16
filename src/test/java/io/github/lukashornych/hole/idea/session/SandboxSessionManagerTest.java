@@ -31,6 +31,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.function.BooleanSupplier;
 import java.util.function.Supplier;
 
 import static io.github.lukashornych.hole.idea.testutil.Waiting.waitUntil;
@@ -553,6 +554,108 @@ class SandboxSessionManagerTest {
         assertEquals(this.hole.executable().toAbsolutePath(), session.launch().executable());
     }
 
+    @Test
+    void noteTargetsAreTheRunningAgentsOnly() throws Exception {
+        final SandboxSession agent = startAndWait(SandboxConfig.defaults(), "aaaaaa");
+        final SandboxSession titled = startAndWait(SandboxConfig.defaults().withAgent("codex"), "bbbbbb");
+        final SandboxSession debug = startDebugAndWait("cccccc");
+        this.hole.environment().put("FAKE_HOLE_START_EXIT", "1");
+        final SandboxSession exited = startAndWait(SandboxConfig.defaults(), "dddddd");
+        this.hole.environment().remove("FAKE_HOLE_START_EXIT");
+        this.hole.environment().put("FAKE_HOLE_RUNNING_AFTER", "100");
+        final SandboxSession starting = startAndWait(SandboxConfig.defaults(), "eeeeee");
+        waitUntil(() -> agent.snapshot().state() == SessionState.RUNNING && titled.snapshot().state() == SessionState.RUNNING
+            && debug.snapshot().state() == SessionState.RUNNING && exited.snapshot().state() == SessionState.EXITED, "states");
+        titled.setAgentTitle("Fix the build");
+
+        assertTrue(agent.isRunningAgent());
+        assertFalse(debug.isRunningAgent(), "a debug shell");
+        assertFalse(exited.isRunningAgent(), "exited");
+        assertFalse(starting.isRunningAgent(), "starting");
+        final List<NoteTargets.Target> targets = NoteTargets.of(this.manager.sessions());
+        assertEquals(List.of(agent, titled), targets.stream().map(NoteTargets.Target::session).toList());
+        assertEquals("claude · aaaaaa — demo", targets.get(0).label());
+        assertEquals("codex · Fix the build · bbbbbb — demo", targets.get(1).label());
+        assertEquals(this.project.toRealPath().toString(), targets.get(0).projectDirectory(), "as Hole lists it");
+        assertSame(titled, NoteTargets.preselect(targets, titled).session());
+        assertSame(agent, NoteTargets.preselect(targets, debug).session(), "not a target: the first one");
+        assertSame(agent, NoteTargets.preselect(targets, null).session());
+        assertNull(NoteTargets.preselect(List.of(), agent));
+    }
+
+    @Test
+    void hasRunningAgentAgreesWithTheNoteTargets() throws Exception {
+        assertFalse(this.manager.hasRunningAgent(), "no tab");
+        final SandboxSession debug = startDebugAndWait("aaaaaa");
+        this.hole.environment().put("FAKE_HOLE_START_EXIT", "1");
+        final SandboxSession exited = startAndWait(SandboxConfig.defaults(), "bbbbbb");
+        this.hole.environment().remove("FAKE_HOLE_START_EXIT");
+        this.hole.environment().put("FAKE_HOLE_RUNNING_AFTER", "100");
+        final SandboxSession starting = startAndWait(SandboxConfig.defaults(), "cccccc");
+        this.hole.environment().put("FAKE_HOLE_RUNNING_AFTER", "0.3");
+        waitUntil(() -> debug.snapshot().state() == SessionState.RUNNING && exited.snapshot().state() == SessionState.EXITED, "states");
+        assertEquals(SessionState.STARTING, starting.snapshot().state());
+
+        assertFalse(this.manager.hasRunningAgent(), "a debug shell, an exited and a starting tab");
+        assertEquals(List.of(), NoteTargets.of(this.manager.sessions()));
+
+        final SandboxSession agent = startAndWait(SandboxConfig.defaults(), "dddddd");
+        waitUntil(() -> agent.snapshot().state() == SessionState.RUNNING, "running");
+        assertTrue(this.manager.hasRunningAgent());
+        assertEquals(List.of(agent), NoteTargets.of(this.manager.sessions()).stream().map(NoteTargets.Target::session).toList());
+
+        assertTrue(this.manager.restart(agent, null).get(20, TimeUnit.SECONDS));
+        waitUntil(() -> agent.snapshot().state() == SessionState.RUNNING && !"dddddd".equals(agent.snapshot().instanceId()),
+            "restarted with another instance");
+        assertTrue(this.manager.hasRunningAgent(), "after a restart");
+
+        assertFalse(onUi(() -> this.view.userCloses(agent)), "vetoed while Hole tears down");
+        assertEquals(SessionState.STOPPING, agent.snapshot().state());
+        assertFalse(this.manager.hasRunningAgent(), "stopping");
+        assertEquals(List.of(), NoteTargets.of(this.manager.sessions()));
+    }
+
+    @Test
+    void aNoteGoesOnlyToTheInstanceTheUserChose() throws Exception {
+        final SandboxSession session = startAndWait(SandboxConfig.defaults(), "aaaaaa");
+        waitUntil(() -> session.snapshot().state() == SessionState.RUNNING, "running");
+
+        assertEquals(NoteOutcome.SENT, onUi(() -> this.manager.sendNote(session, "aaaaaa", "@a.md\nWhy?")).get(20, TimeUnit.SECONDS));
+        assertEquals(List.of("aaaaaa @a.md\nWhy?"), this.view.typed);
+        assertTrue(this.view.sameProcess.get(0).getAsBoolean(), "the Enter may follow");
+
+        assertTrue(this.manager.restart(session, null).get(20, TimeUnit.SECONDS));
+        waitUntil(() -> session.snapshot().state() == SessionState.RUNNING && !"aaaaaa".equals(session.snapshot().instanceId()),
+            "restarted with another instance");
+
+        assertEquals(NoteOutcome.NOT_RUNNING, onUi(() -> this.manager.sendNote(session, "aaaaaa", "late")).get(20, TimeUnit.SECONDS));
+        assertEquals(1, this.view.typed.size(), "nothing reaches the view");
+        assertFalse(this.view.sameProcess.get(0).getAsBoolean(), "no Enter into the new process");
+    }
+
+    @Test
+    void aNoteToADebugShellOrAnEndedSessionIsRefused() throws Exception {
+        final SandboxSession debug = startDebugAndWait("aaaaaa");
+        waitUntil(() -> debug.snapshot().state() == SessionState.RUNNING, "running");
+
+        assertEquals(NoteOutcome.NOT_RUNNING, onUi(() -> this.manager.sendNote(debug, "aaaaaa", "x")).get(20, TimeUnit.SECONDS));
+
+        onUi(() -> this.view.userCloses(debug));
+        waitUntil(() -> this.view.removed.contains(debug), "removed");
+        assertEquals(NoteOutcome.NOT_RUNNING, onUi(() -> this.manager.sendNote(debug, "aaaaaa", "x")).get(20, TimeUnit.SECONDS));
+        assertTrue(this.view.typed.isEmpty());
+    }
+
+    @NotNull
+    private SandboxSession startDebugAndWait(@NotNull String id) throws Exception {
+        final SandboxSession session = this.manager.start(SandboxConfig.defaults(), true, id).get(20, TimeUnit.SECONDS);
+        if (session == null) {
+            throw new AssertionError("not started: " + this.notifier.events);
+        }
+        waitUntil(() -> this.view.added.contains(session), "tab added");
+        return session;
+    }
+
     /**
      * Environment of the IDE process: launched from a terminal, nothing from the shell profile.
      */
@@ -611,6 +714,12 @@ class SandboxSessionManagerTest {
         final List<SandboxSession> updated = new CopyOnWriteArrayList<>();
         final List<SandboxSession> removed = new CopyOnWriteArrayList<>();
         final List<TerminalDrain> terminals = new CopyOnWriteArrayList<>();
+        /** Messages typed into a tab, as {@code <instance ID> <message>}. */
+        final List<String> typed = new CopyOnWriteArrayList<>();
+        /** The Enter checks handed to {@link #type}, last one last. */
+        final List<BooleanSupplier> sameProcess = new CopyOnWriteArrayList<>();
+        /** What {@link #type} answers. */
+        volatile NoteOutcome typeOutcome = NoteOutcome.SENT;
 
         RecordingView(@NotNull SandboxSessionManager manager) {
             this.manager = manager;
@@ -647,6 +756,15 @@ class SandboxSessionManagerTest {
             }
             this.ops.add("remove " + id(session));
             this.removed.add(session);
+        }
+
+        @Override
+        public @NotNull CompletableFuture<NoteOutcome> type(
+            @NotNull SandboxSession session, @NotNull String message, @NotNull BooleanSupplier sameProcess
+        ) {
+            this.typed.add(session.snapshot().instanceId() + " " + message);
+            this.sameProcess.add(sameProcess);
+            return CompletableFuture.completedFuture(this.typeOutcome);
         }
 
         void userSelects(@NotNull SandboxSession session) {
