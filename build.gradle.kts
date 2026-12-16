@@ -77,7 +77,8 @@ intellijPlatform {
 intellijPlatformTesting {
     runIde {
         register("runIdeCurrent") {
-            type = IntelliJPlatformType.IntellijIdea
+            // 2025.3+ ships as a single IntelliJ IDEA; older versions only as the Community / Ultimate editions
+            type = runIdeVersion.map { if (it < "2025.3") IntelliJPlatformType.IntellijIdeaCommunity else IntelliJPlatformType.IntellijIdea }
             version = runIdeVersion
         }
     }

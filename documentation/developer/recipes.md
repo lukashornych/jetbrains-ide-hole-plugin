@@ -62,7 +62,7 @@ below), and a case in `RealHoleBinaryTest` that runs the command against a real 
 ## Add a UI element with logic
 
 1. Put the decisions (what is shown, enabled, which text) into a Swing-free model next to the component — like
-   `HeaderModel` for `SandboxHeaderPanel` or `EmptyStateModel` for `HoleEmptyState` — and test that model with plain
+   `HeaderModel` for `SandboxHeaderPanel` or `EmptyStateModel` for `StartPage` — and test that model with plain
    JUnit.
 2. Keep the Swing class thin: it renders the model and forwards events.
 3. Use platform components (`JBLabel`, `ActionLink`, `DialogWrapper`, `JBUI` insets and colours) so the element

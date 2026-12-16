@@ -14,6 +14,7 @@ import com.intellij.ui.content.ContentManagerEvent;
 import com.intellij.ui.content.ContentManagerListener;
 import com.intellij.ui.content.impl.ContentImpl;
 import com.intellij.ui.content.impl.ContentManagerImpl;
+import com.intellij.util.ui.StatusText;
 import io.github.lukashornych.hole.idea.hole.HoleCapability;
 import io.github.lukashornych.hole.idea.hole.HoleExecutable;
 import io.github.lukashornych.hole.idea.hole.HoleListClient;
@@ -68,6 +69,7 @@ public class HoleToolWindowViewTest extends BasePlatformTestCase {
     private ExecutorService background;
     private SandboxSessionManager manager;
     private ContentManager contentManager;
+    private HoleToolWindowView view;
     private final Map<SandboxSession, FakeTab> tabs = new ConcurrentHashMap<>();
 
     @Override
@@ -118,12 +120,12 @@ public class HoleToolWindowViewTest extends BasePlatformTestCase {
         );
         this.contentManager = ContentFactory.getInstance().createContentManager(true, getProject());
         Disposer.register(getTestRootDisposable(), this.contentManager);
-        final HoleToolWindowView view = new HoleToolWindowView(getProject(), this.contentManager, this.manager, session -> {
+        this.view = new HoleToolWindowView(getProject(), this.contentManager, this.manager, session -> {
             final FakeTab tab = new FakeTab(session);
             this.tabs.put(session, tab);
             return tab;
         });
-        this.manager.attachView(view);
+        this.manager.attachView(this.view);
     }
 
     @Override
@@ -184,6 +186,82 @@ public class HoleToolWindowViewTest extends BasePlatformTestCase {
         assertEquals(0, this.contentManager.getContentCount());
         assertTrue(this.manager.sessions().isEmpty());
         assertEquals(1, this.tabs.get(a).disposed);
+    }
+
+    public void testStartPageIsShownOnlyWhileThereIsNoSandboxTab() {
+        this.hole.environment().put("FAKE_HOLE_START_EXIT", "1");
+        final JPanel page = new JPanel();
+        final JButton focus = new JButton();
+        this.view.attachStartPage(page, () -> focus);
+        assertEquals(1, this.contentManager.getContentCount());
+        final Content startPage = this.contentManager.getContent(0);
+        assertSame(page, startPage.getComponent());
+        assertFalse("the start page cannot be closed", startPage.isCloseable());
+        assertEquals("", startPage.getDisplayName());
+
+        final SandboxSession a = start("aaaaaa");
+        assertEquals("the start page gives way to the sandbox", 1, this.contentManager.getContentCount());
+        assertSame(content(a), this.contentManager.getContent(0));
+        assertNull(startPage.getManager());
+        waitOnEdt(() -> a.snapshot().state() == SessionState.EXITED, "exited");
+
+        this.contentManager.removeContent(content(a), true);
+        PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
+        assertEquals("back after the last tab", 1, this.contentManager.getContentCount());
+        assertSame(startPage, this.contentManager.getContent(0));
+        assertSame(focus, startPage.getPreferredFocusableComponent());
+        assertTrue(this.manager.sessions().isEmpty());
+    }
+
+    public void testRootManagerNeverRunsEmptyWhenTheFirstSandboxReplacesTheStartPage() {
+        // the platform hides the tool window when its root manager runs empty
+        this.view.attachStartPage(new JPanel(), () -> null);
+        final List<Integer> countsAfterRemoval = new CopyOnWriteArrayList<>();
+        this.contentManager.addContentManagerListener(new ContentManagerListener() {
+            @Override
+            public void contentRemoved(@NotNull ContentManagerEvent event) {
+                countsAfterRemoval.add(HoleToolWindowViewTest.this.contentManager.getContentCount());
+            }
+        });
+
+        start("aaaaaa");
+
+        assertEquals(List.of(1), countsAfterRemoval);
+    }
+
+    public void testWindowIsNotHiddenWhenTheLastTabCloses() {
+        final StatusText emptyText = new StatusText() {
+            @Override
+            protected boolean isStatusVisible() {
+                return true;
+            }
+        };
+        HoleToolWindowFactory.keepShownWhenEmpty(emptyText);
+        // the platform hides an emptied window that can close contents only while its empty text is the default one
+        assertFalse(StatusText.getDefaultEmptyText().equals(emptyText.getText()));
+    }
+
+    public void testStartPageComesBackOnlyAfterTheLastTabOfASplitWindow() {
+        this.view.attachStartPage(new JPanel(), () -> null);
+        final SandboxSession a = start("aaaaaa");
+        final SandboxSession b = start("bbbbbb");
+        final List<ContentManager> panes = splitWithUnsplitOnEmptyPane();
+        move(content(a), panes.get(0));
+        move(content(b), panes.get(1));
+        waitOnEdt(() -> b.snapshot().state() == SessionState.RUNNING, "running");
+
+        this.manager.requestClose(b);
+        waitOnEdt(() -> !this.manager.sessions().contains(b), "b closed");
+        PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
+        assertEquals("only a, unsplit into the root", 1, this.contentManager.getContentCount());
+        assertSame(content(a), this.contentManager.getContent(0));
+
+        this.manager.requestClose(a);
+        waitOnEdt(() -> this.manager.sessions().isEmpty(), "a closed");
+        PlatformTestUtil.dispatchAllEventsInIdeEventQueue();
+        assertEquals(1, this.contentManager.getContentCount());
+        assertEquals("", this.contentManager.getContent(0).getDisplayName());
+        assertFalse(this.contentManager.getContent(0).isCloseable());
     }
 
     public void testTabTitleFollowsTheRestartedConfig() {

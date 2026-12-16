@@ -22,9 +22,9 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Creates the bottom <b>Hole</b> tool window, in which each tab is one running sandbox. The tab strip ends with
- * {@code +}, which opens the popup with <i>New Sandbox…</i> and the favourites; without tabs the window shows an
- * empty state with a <i>New Sandbox…</i> link and the favourites ({@link HoleEmptyState}). On Windows it only shows
- * that Hole is not supported.
+ * {@code +}, which opens the popup with <i>New Sandbox…</i> and the favourites; without tabs the window shows a
+ * start page with <i>New Sandbox…</i>, <i>Edit Favourites…</i> and the favourites ({@link HoleEmptyState}). On Windows
+ * it only shows that Hole is not supported.
  *
  * <p>The window opts in to the platform's tab drag and drop, which also offers <i>Split Right / Split Down</i>:
  * sandbox tabs can be shown side by side in panes ({@link HoleToolWindowView}).</p>
@@ -48,15 +48,18 @@ public final class HoleToolWindowFactory implements ToolWindowFactory, DumbAware
             return;
         }
         final SandboxSessionManager manager = SandboxSessionManager.getInstance(project);
-        manager.attachView(new HoleToolWindowView(project, toolWindow, manager));
+        final HoleToolWindowView view = new HoleToolWindowView(project, toolWindow, manager);
         allowTabSplitting(toolWindow);
         if (toolWindow instanceof ToolWindowEx toolWindowEx) {
             toolWindowEx.setTabActions(new FavouritesPopupAction());
         }
-        final HoleEmptyState emptyState = emptyText == null ? null : new HoleEmptyState(project, toolWindow, emptyText);
-        if (emptyState != null) {
-            emptyState.render();
+        if (emptyText != null) {
+            keepShownWhenEmpty(emptyText);
         }
+        final HoleEmptyState emptyState = new HoleEmptyState(project, toolWindow);
+        emptyState.render();
+        view.attachStartPage(emptyState.component(), emptyState::focusComponent);
+        manager.attachView(view);
         // tell the user early when Hole is missing or too old; starts are gated again by every start
         ApplicationManager.getApplication().executeOnPooledThread(() -> {
             // read the shell environment first, so the probe and the first CLI calls look up `hole` on its PATH
@@ -66,11 +69,18 @@ public final class HoleToolWindowFactory implements ToolWindowFactory, DumbAware
                 new HoleNotifications(project).cannotStart(capability);
             }
             showOlderHoleNotice(project, capability);
-            if (emptyState != null) {
-                // favourites are greyed out when Hole cannot start
-                ApplicationManager.getApplication().invokeLater(emptyState::render);
-            }
+            // favourites are greyed out when Hole cannot start
+            ApplicationManager.getApplication().invokeLater(emptyState::render);
         });
+    }
+
+    /**
+     * Keeps the window open when its last tab is closed. The platform hides a window that can close its contents
+     * once its root manager runs empty, unless its empty text differs from the default one; the start page comes back
+     * only a moment later, so the empty text says what the page says.
+     */
+    static void keepShownWhenEmpty(@NotNull StatusText emptyText) {
+        emptyText.setText(EmptyStateModel.TITLE);
     }
 
     /**
