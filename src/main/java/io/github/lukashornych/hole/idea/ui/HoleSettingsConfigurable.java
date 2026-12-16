@@ -103,10 +103,9 @@ public final class HoleSettingsConfigurable implements SearchableConfigurable {
         label.setCopyable(true).setAllowAutoWrapping(true);
         label.setVerticalTextPosition(SwingConstants.TOP);
         label.setFocusable(false);
-        HtmlChunk.Element body = HtmlChunk.div();
-        if (text.length() > HINT_LINE_LENGTH) {
-            body = body.attr("width", label.getFontMetrics(label.getFont()).stringWidth(text.substring(0, HINT_LINE_LENGTH)));
-        }
+        final HtmlChunk.Element body = text.length() > HINT_LINE_LENGTH
+            ? HtmlChunk.div().attr("width", label.getFontMetrics(label.getFont()).stringWidth(text.substring(0, HINT_LINE_LENGTH)))
+            : HtmlChunk.div();
         label.setText(new HtmlBuilder().append(HtmlChunk.text(text).wrapWith(body).wrapWith("body")).wrapWith("html").toString());
         return label;
     }

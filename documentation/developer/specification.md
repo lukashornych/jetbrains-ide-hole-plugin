@@ -223,7 +223,8 @@ also validates the entries). Hole names the file (`hole settings get`); a missin
 (`hole settings create`) without another question. The entries go to the top-level setting, never into `profiles`;
 entries already in the array are skipped, everything else in the file is kept (two-space indent, key order). The
 change goes through the file's IDE document, so unsaved edits of an open editor are kept and it can be undone; the
-file is on disk before Hole is asked anything about it again. The input
+file is on disk before Hole is asked anything about it again, and a save that did not reach the disk (e.g. a read-only
+file) is a failed save. The input
 closes once the save is done; the list then shows the entry with source `runtime` (Hole reports it so until the
 sandbox restarts) and *Saved in* `global` / `project`. When saving fails (e.g. the file is not valid
 JSON, or `network` is not an object), the input closes and the window shows *Allowed in this sandbox, but not saved

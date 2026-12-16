@@ -161,13 +161,16 @@ class SandboxSessionManagerTrackingTest {
         }
         this.poller.dispose();
         this.background.shutdownNow();
-        // nothing may write into the temporary directory while JUnit deletes it: a `hole list` of the poller, a
-        // `hole start` still tearing down (its pty reaper thread also ends only with it)
-        assertTrue(this.pollerExecutor.awaitTermination(20, TimeUnit.SECONDS), "poller stopped");
-        assertTrue(this.background.awaitTermination(20, TimeUnit.SECONDS), "background stopped");
-        this.ui.shutdownNow();
-        for (PtyProcess process : this.processes) {
-            assertTrue(process.waitFor(20, TimeUnit.SECONDS), "hole start ended");
+        try {
+            // nothing may write into the temporary directory while JUnit deletes it: a `hole list` of the poller, a
+            // `hole start` still tearing down (its pty reaper thread also ends only with it)
+            assertTrue(this.pollerExecutor.awaitTermination(20, TimeUnit.SECONDS), "poller stopped");
+            assertTrue(this.background.awaitTermination(20, TimeUnit.SECONDS), "background stopped");
+            for (PtyProcess process : this.processes) {
+                assertTrue(process.waitFor(20, TimeUnit.SECONDS), "hole start ended");
+            }
+        } finally {
+            this.ui.shutdownNow();
         }
     }
 

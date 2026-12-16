@@ -114,13 +114,16 @@ class SandboxSessionManagerTest {
         this.poller.dispose();
         // the background threads wait for the processes and post to the UI executor: stop them first
         this.background.shutdownNow();
-        // nothing may write into the temporary directory while JUnit deletes it: a `hole list` of the poller, a
-        // `hole start` still tearing down
-        assertTrue(this.pollerExecutor.awaitTermination(20, TimeUnit.SECONDS), "poller stopped");
-        assertTrue(this.background.awaitTermination(20, TimeUnit.SECONDS), "background stopped");
-        this.ui.shutdownNow();
-        for (PtyProcess process : this.view.processes) {
-            assertTrue(process.waitFor(20, TimeUnit.SECONDS), "hole start ended");
+        try {
+            // nothing may write into the temporary directory while JUnit deletes it: a `hole list` of the poller, a
+            // `hole start` still tearing down (its pty reaper thread also ends only with it)
+            assertTrue(this.pollerExecutor.awaitTermination(20, TimeUnit.SECONDS), "poller stopped");
+            assertTrue(this.background.awaitTermination(20, TimeUnit.SECONDS), "background stopped");
+            for (PtyProcess process : this.view.processes) {
+                assertTrue(process.waitFor(20, TimeUnit.SECONDS), "hole start ended");
+            }
+        } finally {
+            this.ui.shutdownNow();
         }
     }
 
@@ -740,7 +743,10 @@ class SandboxSessionManagerTest {
         @Override
         public void add(@NotNull SandboxSession session) {
             this.ops.add("add " + id(session));
-            this.processes.add(session.process());
+            final PtyProcess process = session.process();
+            if (process != null) {
+                this.processes.add(process);
+            }
             this.terminals.add(TerminalDrain.start(session.createConnector()));
             this.added.add(session);
         }
@@ -753,7 +759,10 @@ class SandboxSessionManagerTest {
         @Override
         public void processRestarted(@NotNull SandboxSession session) {
             this.ops.add("restart " + id(session));
-            this.processes.add(session.process());
+            final PtyProcess process = session.process();
+            if (process != null) {
+                this.processes.add(process);
+            }
             this.terminals.add(TerminalDrain.start(session.createConnector()));
         }
 

@@ -320,14 +320,20 @@ the empty state of every open project.
   pooled-thread `Alarm` for debounced form checks (`SandboxForm`). Results are applied on the EDT with
   `invokeLater` (with `ModalityState.any()` where a modal dialog is open).
 - The CLI clients are blocking by design and say so in their Javadoc ("call off the EDT").
-- **A saved file is on disk before `hole` runs.** From IntelliJ IDEA 2026.3 the IDE writes a saved file to disk later,
+- **A saved file is on disk before `hole` runs.** From IntelliJ IDEA 2026.2 the IDE writes a saved file to disk later,
   on a background writer (`AsyncableLocalFileSystemImpl`, internal); `hole` reads the files on disk, so it could read
-  the old or a half-written settings file right after a save (the Network window's and the Libraries window's
-  `hole settings resolve` after an edit, a restart). `SettingsDocuments.write` therefore follows `saveDocument` with a
-  synchronous `VirtualFile.refresh(false, false)` on the EDT: a refresh writes what is still queued for the file
-  first (it has to, or it would read the old file), and it is public API in every supported IDE; the platform's own
-  flush (`AsyncableFileSystem`, `PersistentFSImpl.flushPendingUpdates`) is internal. Any other file the plugin writes
-  and then hands to `hole` follows the same rule. 2025.2 writes at once; the refresh then finds nothing to do.
+  the old settings file right after a save (the Network window's and the Libraries window's `hole settings resolve`
+  after an edit, a restart). `SettingsDocuments.write` therefore follows `saveDocument` with a synchronous
+  `VirtualFile.refresh(false, false)` on the EDT: in these IDEs a synchronous refresh first writes everything still
+  queued (an explicit flush in the refresh, not a contract of the API), and it is public API in every supported IDE;
+  the platform's own flush (`AsyncableFileSystem`, `PersistentFSImpl.flushPendingUpdates`) is internal. 2025.2 writes
+  at once; the refresh then finds nothing to do. Any other file the plugin writes and then hands to `hole` follows the
+  same rule.
+- **A save that did not reach the disk is a failure.** A queued write that fails later (e.g. a read-only file the IDE
+  still takes for writable) is only logged by the IDE, and the document counts as saved. `SettingsDocuments.edit`
+  therefore reads the file back off the EDT and compares it with the saved text (line separators and a byte order
+  mark aside); a difference is returned as the reason (*… could not be saved to disk*), which the windows show like
+  any other failed save. 2025.2 reports such a save itself as well.
 - `ShellEnvironment.read()` blocks for the shell (at most 10 s; concurrent callers share one run), and `latest()`
   blocks until the first read ended, so `CliRunner.SHELL_ENVIRONMENT` must not be read on the EDT either. A start's
   read slower than 1 s shows a cancellable background progress (`readShowingProgress`).

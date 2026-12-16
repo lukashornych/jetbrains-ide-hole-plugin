@@ -14,9 +14,12 @@ import io.github.lukashornych.hole.idea.hole.SettingsFileResolver;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
+import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
 import java.util.function.Function;
 
 /**
@@ -114,17 +117,54 @@ public final class SettingsDocuments {
             return Optional.of(path + " was not found");
         }
         final AtomicReference<String> failure = new AtomicReference<>();
-        ApplicationManager.getApplication().invokeAndWait(() -> failure.set(write(file, change)), modality);
-        return Optional.ofNullable(failure.get());
+        final AtomicReference<String> saved = new AtomicReference<>();
+        ApplicationManager.getApplication().invokeAndWait(() -> failure.set(write(file, change, saved::set)), modality);
+        if (failure.get() != null) {
+            return Optional.of(failure.get());
+        }
+        return saved.get() == null ? Optional.empty() : notOnDisk(path, file, saved.get());
     }
 
     /**
-     * Changes the file's document and saves it to disk: `hole` reads the file there once this returns. EDT only.
+     * Returns the reason when the file on disk is not the saved text. From IntelliJ IDEA 2026.2 the IDE writes a saved
+     * file later, and a write that fails then (e.g. a read-only file) is only logged, so the save looks successful.
+     */
+    @NotNull
+    private static Optional<String> notOnDisk(@NotNull Path path, @NotNull VirtualFile file, @NotNull String saved) {
+        final String onDisk;
+        try {
+            onDisk = new String(Files.readAllBytes(path), file.getCharset());
+        } catch (IOException e) {
+            return Optional.of(path + " was not saved: " + e.getMessage());
+        }
+        return lines(onDisk).equals(lines(saved)) ? Optional.empty() : Optional.of(path + " could not be saved to disk");
+    }
+
+    /**
+     * The text with {@code \n} line separators and without a byte order mark, as the IDE document holds it.
+     */
+    @NotNull
+    private static String lines(@NotNull String text) {
+        final String withoutBom = text.startsWith("\uFEFF") ? text.substring(1) : text;
+        return withoutBom.replace("\r\n", "\n").replace('\r', '\n');
+    }
+
+    /**
+     * Changes the file's document and saves it; what the IDE still has to write to disk is written before this returns.
+     * EDT only.
      *
      * @return the reason it failed, or {@code null}
      */
     @Nullable
     String write(@NotNull VirtualFile file, @NotNull Function<String, Optional<String>> change) {
+        return write(file, change, text -> { });
+    }
+
+    /**
+     * @param saved gets the text that was saved, if the file was changed
+     */
+    @Nullable
+    private String write(@NotNull VirtualFile file, @NotNull Function<String, Optional<String>> change, @NotNull Consumer<String> saved) {
         final Document document = FileDocumentManager.getInstance().getDocument(file);
         if (document == null) {
             return file.getPresentableUrl() + " cannot be edited";
@@ -138,8 +178,10 @@ public final class SettingsDocuments {
         text.ifPresent(changed -> {
             WriteCommandAction.runWriteCommandAction(this.project, "Change Hole Settings", null, () -> document.setText(changed));
             FileDocumentManager.getInstance().saveDocument(document);
-            // the IDE may write a saved file to disk later (IntelliJ IDEA 2026.3); a refresh writes it first
+            // the IDE may write a saved file to disk later (IntelliJ IDEA 2026.2+); a synchronous refresh writes
+            // everything still queued first
             file.refresh(false, false);
+            saved.accept(changed);
         });
         return null;
     }

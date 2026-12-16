@@ -20,7 +20,7 @@ usages other than the known split opt-in ([guidelines](guidelines.md#platform-ap
 
 | Workflow | Trigger | What it does |
 |----------|---------|--------------|
-| `.github/workflows/dev.yml` (*Dev*) | push to `dev`, pull requests targeting `dev` | `scripts/generate-adr-index.sh --check`, then `./gradlew test` and `./gradlew buildPlugin` on Java 21. A newer run for the same branch cancels the previous one. |
+| `.github/workflows/dev.yml` (*Dev*) | push to `dev`, pull requests targeting `dev` | `scripts/generate-adr-index.sh --check`, then `./gradlew test` (2025.2), `./gradlew test -PplatformVersion=2026.3` (Java 25 toolchain; downloads the 2026.3 IDE unless the Gradle cache has it, a few minutes more) and `./gradlew buildPlugin` on Java 21. A newer run for the same branch cancels the previous one. |
 | `.github/workflows/release.yml` (*Release*) | push to `main` | resolves the next version, tests and builds with it, publishes a GitHub release with notes and attaches the plugin ZIP. Runs are queued, never cancelled. |
 
 ## Versioning

@@ -20,6 +20,7 @@ import io.github.lukashornych.hole.idea.testutil.FakeHole;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.PosixFilePermissions;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
@@ -72,11 +73,10 @@ public class SettingsDocumentsTest extends BasePlatformTestCase {
     }
 
     /**
-     * Regression: IntelliJ IDEA 2026.3 writes saved files to disk later, one after another on a background writer, so
+     * Regression: from IntelliJ IDEA 2026.2 the IDE writes a saved file to disk later, on a background writer, so
      * `hole` (which reads the file on disk) run right after an edit could read the old file. The write ends by setting
-     * the file's modification time to the IDE's, so a different time means it has not finished. Writes of other files
-     * queued in front (below the platform's limit of 16 queued writes or 10 MB, above which it writes at once) keep
-     * the writer busy long enough to see it.
+     * the file's modification time to the IDE's, so a different time means it has not finished. Large writes of other
+     * files just before only make the window wide enough to see reliably; they are written at once.
      */
     public void testEditedFileIsOnDiskWhenTheEditReturns() throws Exception {
         Files.createDirectories(this.global.getParent());
@@ -102,11 +102,15 @@ public class SettingsDocumentsTest extends BasePlatformTestCase {
             // the write ends by setting the modification time: nothing of it is left to run
             assertEquals(file.getTimeStamp(), Files.getLastModifiedTime(this.global).toMillis());
         } finally {
-            // a refresh writes what is queued for the files first; nothing may be written after tearDown deletes them
+            // should any of them be queued after all: a refresh writes it first, before tearDown deletes the files
             others.forEach(other -> other.refresh(false, false));
         }
     }
 
+    /**
+     * The edit as the windows call it, off the EDT: the file is on disk when it returns. The race itself is shown by
+     * {@link #testEditedFileIsOnDiskWhenTheEditReturns()}; this one passes without the refresh too.
+     */
     public void testEditOffTheEdtWritesTheFileBeforeItReturns() throws Exception {
         Files.createDirectories(this.global.getParent());
         Files.writeString(this.global, "{}");
@@ -117,6 +121,36 @@ public class SettingsDocumentsTest extends BasePlatformTestCase {
         final VirtualFile file = LocalFileSystem.getInstance().findFileByNioFile(this.global);
         assertNotNull(file);
         assertEquals(file.getTimeStamp(), Files.getLastModifiedTime(this.global).toMillis());
+    }
+
+    /**
+     * Regression: from IntelliJ IDEA 2026.2 a save whose write to disk fails later (here a read-only file the IDE still
+     * takes for writable) was only logged, so the windows reported the change as saved.
+     */
+    public void testFailedWriteToDiskIsReported() throws Exception {
+        final Path directory = Files.createDirectories(this.global.getParent());
+        Files.writeString(this.global, "{}");
+        assertNotNull(LocalFileSystem.getInstance().refreshAndFindFileByNioFile(this.global));
+        Files.setPosixFilePermissions(this.global, PosixFilePermissions.fromString("r--r--r--"));
+        Files.setPosixFilePermissions(directory, PosixFilePermissions.fromString("r-xr-xr-x"));
+        try {
+            final Future<String> future = ApplicationManager.getApplication().executeOnPooledThread(() -> {
+                try {
+                    return this.documents.edit(HoleSettingsClient.Scope.GLOBAL, false, ModalityState.nonModal(),
+                        text -> Optional.of("{\"changed\": true}")).orElse("saved");
+                } catch (RuntimeException e) {
+                    // 2025.2 writes at once and reports the failed save itself: a notification, thrown in tests
+                    assertTrue(String.valueOf(e.getMessage()), String.valueOf(e.getMessage()).contains("Cannot save"));
+                    return "reported by the IDE";
+                }
+            });
+            final String outcome = PlatformTestUtil.waitForFuture(future, 30_000);
+            assertTrue(outcome, outcome.equals(this.global + " could not be saved to disk") || outcome.equals("reported by the IDE"));
+            assertEquals("{}", Files.readString(this.global));
+        } finally {
+            Files.setPosixFilePermissions(directory, PosixFilePermissions.fromString("rwxr-xr-x"));
+            Files.setPosixFilePermissions(this.global, PosixFilePermissions.fromString("rw-r--r--"));
+        }
     }
 
     public void testRefusedChangeLeavesTheFileAlone() throws Exception {
