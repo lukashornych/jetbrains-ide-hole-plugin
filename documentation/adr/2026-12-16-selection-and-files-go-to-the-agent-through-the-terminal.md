@@ -1,7 +1,7 @@
 ---
 title: A selection or files go to the agent as an @ reference typed into the tab's terminal, from an intention, the context menus, the diff viewer and the selection toolbar
 date: 2026-12-16
-updated: 2026-12-16 12:00
+updated: 2026-12-16 14:00
 status: accepted
 kind: feature
 issues: []
@@ -9,7 +9,7 @@ prs: []
 areas: [src/main/java/io/github/lukashornych/hole/idea/session, src/main/java/io/github/lukashornych/hole/idea/ui, src/main/resources/META-INF, src/test/resources/fake-hole]
 supersedes: []
 superseded-by: []
-relates: [2026-11-11-plugin-interprets-osc52-clipboard-writes, 2026-12-14-builtin-agent-defaults-keep-file-links-in-the-ide]
+relates: [2026-11-11-plugin-interprets-osc52-clipboard-writes, 2026-12-14-builtin-agent-defaults-keep-file-links-in-the-ide, 2026-12-16-both-plugins-developed-together-through-the-twin-skill]
 ---
 
 # A selection or files go to the agent as an @ reference typed into the tab's terminal
